@@ -67,6 +67,7 @@ public final class ZombieAIConfig {
     public static final ForgeConfigSpec.BooleanValue HEAD_STAGGER_ENABLED;
     public static final ForgeConfigSpec.DoubleValue HEAD_FALL_CHANCE;
     public static final ForgeConfigSpec.DoubleValue HEAD_KNOCKBACK_BLOCKS;
+    public static final ForgeConfigSpec.BooleanValue CRAWL_RECOVER_ENABLED;
     public static final ForgeConfigSpec.BooleanValue HEAD_HEALTH_ENABLED;
     public static final ForgeConfigSpec.BooleanValue HIT_DEBUG;
     public static final ForgeConfigSpec.DoubleValue BODY_HEAL_MAX_FRACTION;
@@ -294,6 +295,8 @@ public final class ZombieAIConfig {
                 .defineInRange("headFallChance", 0.2, 0.0, 1.0);
         HEAD_KNOCKBACK_BLOCKS = b.comment("How far a survived headshot pushes the zombie back (blocks, about).")
                 .defineInRange("headKnockbackBlocks", 0.5, 0.0, 3.0);
+        CRAWL_RECOVER_ENABLED = b.comment("A zombie that crawls because of an injured leg (PixelGore) keeps crawling while its legs heal (after the body heal delay), and gets up the moment they can carry it again, with the get-up animation and walks again.")
+                .define("crawlRecoverEnabled", true);
         BOTTLES_ENABLED = b.comment("Glass bottle blocks (ConquestReforged) can be broken and picked up even in adventure mode, and bottle items are thrown like snowballs.")
                 .define("bottlesEnabled", true);
         BOTTLE_BLOCKS = b.comment("Registry ids of the bottle blocks / items that work this way.")

@@ -37,6 +37,8 @@ public final class BloodSense {
     private static EntityType<?> scentType;
     private static boolean resolved;
 
+    private static final java.util.Map<Integer, long[]> CHECKED = new java.util.HashMap<>();   // scent entity id -> {tick checked, strength or -1}
+
     private BloodSense() {}
 
     static EntityType<?> scentType() {
@@ -60,6 +62,7 @@ public final class BloodSense {
             return;
         }
         BLEEDING.values().removeIf(b -> now - b.startTick() >= SCENT_MAX_AGE);
+        if (CHECKED.size() > 256) CHECKED.values().removeIf(c -> now - c[0] > 100);
 
         double scale = ZombieAIConfig.BLOOD_SMELL_RANGE.get();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
@@ -71,9 +74,15 @@ public final class BloodSense {
                     p.getBoundingBox().inflate(LINK_RADIUS), e -> e.getType() == type);
             double best = 0.0;
             for (Entity scent : scents) {
-                CompoundTag tag = scent.saveWithoutId(new CompoundTag());
-                if (tag.getInt("type") != BLOOD_TYPE || tag.getInt("age") < FRESH_AGE) continue;
-                best = Math.max(best, tag.getInt("strengthpeak") / 100.0 * scale);
+                // Saving an entity to NBT is the expensive part: each scent is read once a second, not every 5 ticks.
+                long[] c = CHECKED.get(scent.getId());
+                if (c == null || now - c[0] >= 20) {
+                    CompoundTag tag = scent.saveWithoutId(new CompoundTag());
+                    boolean fresh = tag.getInt("type") == BLOOD_TYPE && tag.getInt("age") >= FRESH_AGE;
+                    c = new long[]{now, fresh ? tag.getInt("strengthpeak") : -1L};
+                    CHECKED.put(scent.getId(), c);
+                }
+                if (c[1] >= 0) best = Math.max(best, c[1] / 100.0 * scale);
             }
             if (best > 0.0) {
                 BLEEDING.put(p.getUUID(), new Bleed(best, now));   // fresh blood: (re)start the 30 s timer

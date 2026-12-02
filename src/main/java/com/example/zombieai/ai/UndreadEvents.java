@@ -257,6 +257,27 @@ public final class UndreadEvents {
         });
     }
 
+    /**
+     * Starts a get-up on a zombie that is alive and lying / crawling where it is (a crawler whose legs have healed): the same
+     * freeze, hitbox and client animation a revived Undread zombie gets, without replacing the entity.
+     * @return false when it is already rising
+     */
+    public static boolean startLiveRise(Mob mob, int variant) {
+        if (!(mob.level() instanceof ServerLevel level) || RISING.containsKey(mob)) return false;
+        RiseState st = new RiseState();
+        st.variant = variant;
+        st.ox = mob.getX(); st.oy = mob.getY(); st.oz = mob.getZ();
+        st.yaw = mob.yBodyRot;
+        st.sent = level.getGameTime();
+        RISING.put(mob, st);
+        mob.setNoAi(true);
+        mob.getPersistentData().putBoolean(K_RISING, true);
+        mob.getNavigation().stop();
+        com.example.zombieai.net.ZombieNet.CHANNEL.send(net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> mob),
+                new com.example.zombieai.net.RisePacket(mob.getId(), RiseMath.total(variant), variant));
+        return true;
+    }
+
     private static void endRise(Mob m) {
         BodyBox.clear(m);
         m.setNoAi(false);

@@ -198,14 +198,162 @@ public final class BodyHeal {
         return Math.max(1, (int) Math.round(ZombieAIConfig.BODY_HEAL_VOXELS_PER_SECOND.get() / 2.0));
     }
 
+
+    // ------------------------------------------------------------------ crawling (leg injury): hit zones and recovery
+    private static boolean crawlReady, crawlFailed;
+    private static Method isCrawlingM, formM, createGridM, partBoxM, gridToLong, gridFromLong;
+    private static Field gridsF, dirtyF, revF;
+
+    /** Separate from init(): an older / newer PixelGore without these members only loses the crawl features. */
+    private static boolean initCrawl() {
+        if (crawlReady) return true;
+        if (crawlFailed || !init()) return false;
+        try {
+            Class<?> state = Class.forName("com.pixelg.gore.body.BodyState");
+            Class<?> part = Class.forName("com.pixelg.gore.body.BodyPart");
+            Class<?> vg = Class.forName("com.pixelg.gore.body.VoxelGrid");
+            isCrawlingM = state.getMethod("isCrawling");
+            formM = state.getMethod("form");
+            gridsF = state.getField("grids");
+            dirtyF = state.getField("dirty");
+            revF = state.getField("revision");
+            createGridM = Class.forName("com.pixelg.gore.body.BodyForm").getMethod("createGrid", part);
+            partBoxM = Class.forName("com.pixelg.gore.body.CrawlPose").getMethod("partBox", net.minecraft.world.entity.LivingEntity.class, part);
+            gridToLong = vg.getMethod("toLongArray");
+            gridFromLong = vg.getMethod("fromLongArray", long[].class);
+            crawlReady = true;
+            return true;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            crawlFailed = true;
+            ZombieAIMod.LOGGER.warn("PixelGore crawl features (headshots on crawlers, leg recovery) are off (API not found): {}", e.toString());
+            return false;
+        }
+    }
+
+    private static boolean isLeg(Object part) { return part.toString().toUpperCase(java.util.Locale.ROOT).contains("LEG"); }
+
+    /** True while PixelGore draws this zombie crawling (an injured leg). */
+    public static boolean crawling(Mob mob) {
+        if (!PIXELGORE || !initCrawl()) return false;
+        try {
+            Object b = bodyOf(mob);
+            return b != null && (Boolean) isCrawlingM.invoke(b);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Which part of a CRAWLING zombie a line of fire meets, from PixelGore's own boxes of the crawling pose (the ones the
+     * visible body is drawn with and its hit zones use): 1 = head, 0 = anything else, -1 = unknown. The hitbox of the
+     * entity itself is the standing one, so a height inside it says nothing about where the head is.
+     */
+    public static int crawlZone(Mob mob, net.minecraft.world.phys.Vec3 from, net.minecraft.world.phys.Vec3 to) {
+        if (!PIXELGORE || !initCrawl()) return -1;
+        try {
+            int n = parts.length;
+            net.minecraft.world.phys.AABB[] boxes = new net.minecraft.world.phys.AABB[n];
+            boolean[] head = new boolean[n];
+            for (int i = 0; i < n; i++) {
+                boxes[i] = (net.minecraft.world.phys.AABB) partBoxM.invoke(null, mob, parts[i]);
+                head[i] = parts[i].toString().equalsIgnoreCase("HEAD");
+            }
+            double bestT = Double.MAX_VALUE;
+            int zone = -1;
+            for (int i = 0; i < n; i++) {
+                if (boxes[i] == null) continue;
+                java.util.Optional<net.minecraft.world.phys.Vec3> c = boxes[i].inflate(0.03).clip(from, to);
+                if (c.isEmpty()) continue;
+                double t = c.get().distanceTo(from);
+                if (t < bestT - 0.06 || (head[i] && t < bestT + 0.06)) {   // the first part the line meets; the head wins a tie
+                    bestT = Math.min(bestT, t);
+                    zone = head[i] ? 1 : 0;
+                }
+            }
+            if (zone >= 0) return zone;
+            // The line grazes (the damage still arrived through a hit zone): the closest part along it decides.
+            net.minecraft.world.phys.Vec3 d = to.subtract(from);
+            double len = d.length();
+            if (len < 1.0E-6) return -1;
+            double bestD = 0.8, step = Math.max(0.05, len / 400.0);
+            for (double s = 0.0; s <= len; s += step) {
+                net.minecraft.world.phys.Vec3 p = from.add(d.scale(s / len));
+                for (int i = 0; i < n; i++) {
+                    if (boxes[i] == null) continue;
+                    double dist = boxDistance(boxes[i], p) - (head[i] ? 0.03 : 0.0);
+                    if (dist < bestD) { bestD = dist; zone = head[i] ? 1 : 0; }
+                }
+            }
+            return zone;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    private static double boxDistance(net.minecraft.world.phys.AABB b, net.minecraft.world.phys.Vec3 p) {
+        double dx = Math.max(Math.max(b.minX - p.x, 0.0), p.x - b.maxX);
+        double dy = Math.max(Math.max(b.minY - p.y, 0.0), p.y - b.maxY);
+        double dz = Math.max(Math.max(b.minZ - p.z, 0.0), p.z - b.maxZ);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static long[][] saveGrids(Object body, boolean legs) throws ReflectiveOperationException {
+        long[][] out = new long[parts.length][];
+        for (int i = 0; i < parts.length; i++) {
+            if (isLeg(parts[i]) != legs) continue;
+            Object g = grid.invoke(body, parts[i]);
+            if (g != null) out[i] = ((long[]) gridToLong.invoke(g)).clone();
+        }
+        return out;
+    }
+
+    private static void restoreGrids(Object body, long[][] saved) throws ReflectiveOperationException {
+        for (int i = 0; i < parts.length; i++) {
+            if (saved[i] == null) continue;
+            Object g = grid.invoke(body, parts[i]);
+            if (g != null) gridFromLong.invoke(g, (Object) saved[i]);
+        }
+    }
+
+    private static boolean canGetUp(Mob mob) {
+        if (!mob.onGround() || mob.isInWaterOrBubble() || mob.isPassenger() || mob.isNoAi()) return false;
+        if (mob.getPersistentData().getBoolean("zombieai_rising") || HeadStagger.active(mob)) return false;
+        PerceptionGoal g = PerceptionGoal.of(mob);
+        return g == null || !g.isScreaming();
+    }
+
+    /**
+     * A crawling zombie heals its LEGS (and only them, by PixelGore's own growth rules) once the heal delay since its last
+     * damage has passed. The moment the legs carry it again PixelGore stops the crawl; in that same tick the get-up animation
+     * starts (lying on the stomach like the crawl), so there is no snap from crawling to standing.
+     */
+    private static void crawlHeal(Mob mob, Object body) throws ReflectiveOperationException {
+        long last = lastDamage.getLong(body);
+        if (last != 0L && mob.level().getGameTime() - last < ZombieAIConfig.BODY_HEAL_DELAY_SECONDS.get() * 20L) return;
+        long[][] others = saveGrids(body, false);
+        regenerate.invoke(body, voxelsPerStep() * 3, RANDOM);   // random growth: about a third of it lands on the legs
+        restoreGrids(body, others);                              // everything but the legs stays as it was
+        if ((Boolean) isCrawlingM.invoke(body)) return;          // still crawling: the next step goes on
+        syncMob(mob, body);                                      // the healed legs reach the clients in this very tick ...
+        if (canGetUp(mob)) UndreadEvents.startLiveRise(mob, RiseMath.STOMACH);   // ... together with the get-up
+    }
+
     /** Called every tick on the server for zombies / husks; works every 10th tick. */
     public static void tick(Mob mob) {
-        if (!PIXELGORE || !ZombieAIConfig.BODY_HEAL_ENABLED.get() || !mob.isAlive()) return;
-        if ((mob.tickCount + mob.getId()) % 10 != 0 || !init()) return;
+        if (!PIXELGORE || !mob.isAlive()) return;
+        if ((mob.tickCount + mob.getId()) % 10 != 0) return;
+        boolean heal = ZombieAIConfig.BODY_HEAL_ENABLED.get(), recover = ZombieAIConfig.CRAWL_RECOVER_ENABLED.get();
+        if ((!heal && !recover) || !init()) return;
         try {
             Object body = bodyOf(mob);
             if (body == null) return;
             CompoundTag d = mob.getPersistentData();
+            boolean crawling = recover && initCrawl() && (Boolean) isCrawlingM.invoke(body);
+            if (crawling) {
+                crawlHeal(mob, body);   // only the legs grow, until it can walk again
+                return;
+            }
+            if (!heal) return;
             trackParts(body, d);
             int cur = count(body);
             int full = Math.max(d.getInt(K_FULL), cur);

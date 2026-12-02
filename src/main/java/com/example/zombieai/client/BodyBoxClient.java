@@ -32,7 +32,10 @@ public final class BodyBoxClient {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) { BOXED.clear(); return; }
-        for (Entity e : mc.level.entitiesForRendering()) {
+        java.util.Set<Integer> ids = RiseClient.ids();
+        if (ids.isEmpty() && BOXED.isEmpty()) return;   // nothing plays: no scan of the level's entities at all
+        for (int id : ids) {
+            Entity e = mc.level.getEntity(id);
             if (!(e instanceof Mob mob) || !ZombieScale.applies(mob)) continue;
             RiseClient.Time tm = RiseClient.time(mob, 0.0F);
             boolean on = tm != null && !(RiseMath.isFall(tm.variant) && tm.t < FALL_KNOCK_TICKS) && !mob.isDeadOrDying();
@@ -41,6 +44,16 @@ public final class BodyBoxClient {
                 BOXED.add(mob);
             } else if (BOXED.remove(mob)) {
                 BodyBox.clear(mob);
+            }
+        }
+        if (!BOXED.isEmpty()) {   // poses that ended: the ordinary hitbox is back
+            java.util.Iterator<Mob> it = BOXED.iterator();
+            while (it.hasNext()) {
+                Mob m = it.next();
+                if (m.isRemoved() || !ids.contains(m.getId())) {
+                    it.remove();
+                    if (!m.isRemoved()) BodyBox.clear(m);
+                }
             }
         }
     }

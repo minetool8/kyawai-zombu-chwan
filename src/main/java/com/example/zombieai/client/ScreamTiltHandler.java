@@ -53,7 +53,7 @@ public class ScreamTiltHandler {
         LivingEntity e = event.getEntity();
         tiltPushed = false;
         if (RiseRender.inPass) return;
-        if (RiseClient.time(e, event.getPartialTick()) != null || ReactClient.pose(e, event.getPartialTick()) != null) return;   // part-by-part poses are playing
+        if (RiseClient.active(e) || ReactClient.active(e)) return;   // part-by-part poses are playing
         legsHidden = false;
         squeezePushed = false;
         if (event.isCanceled() || !ZombieScale.applies(e)) return;

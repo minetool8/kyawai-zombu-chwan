@@ -49,6 +49,10 @@ public final class RiseRender {
     private static float curG = 1.0F;
     private static float curW = 1.0F;   // 1 = the pose replaces the live one, less = blended with it
     private static final float[][] TARGET = new float[7][8];   // joint x, y, z, angle, splay, roll, own yaw, whole-body roll (L frame)
+    private static final float[][] MODEL = new float[7][6];   // the same targets in the part's own terms: x, y, z, xRot, yRot, zRot (worked out once per frame)
+    private static final Matrix4f TMP_R = new Matrix4f(), TMP_M = new Matrix4f();
+    private static final Matrix4f FLIP = new Matrix4f().scale(-1.0F, -1.0F, 1.0F);
+    private static final java.util.IdentityHashMap<ModelPart, PartProxy> PROXIES = new java.util.IdentityHashMap<>();
     private static float curRoll;   // whole-body roll of the pose being drawn (a fall onto the side)
     private static java.lang.reflect.Field[] partFields;
     private static final ModelPart[] ORIG = new ModelPart[7];
@@ -84,25 +88,23 @@ public final class RiseRender {
             return java.util.stream.Stream.concat(java.util.stream.Stream.of(this), orig.getAllParts());
         }
 
+        /** PixelGore may have changed the real part's flags since the stand-in was made. */
+        void refreshFlags() {
+            this.skipDraw = orig.skipDraw;
+            this.visible = orig.visible;
+        }
+
         private void pose() {
             ModelPart o = orig;
             saved[0] = o.x; saved[1] = o.y; saved[2] = o.z; saved[3] = o.xRot; saved[4] = o.yRot; saved[5] = o.zRot;
-            float[] q = TARGET[idx];
-            // rotation in the entity frame -> the model frame (x and y flipped), then to the part's z-y-x angles
-            Matrix4f r = new Matrix4f().rotateZ(rad(q[7])).rotateY(rad(q[4])).rotateZ(rad(q[5])).rotateX(rad(q[3])).rotateY(rad(q[6]));
-            Matrix4f f = new Matrix4f().scale(-1.0F, -1.0F, 1.0F);
-            Matrix4f m = f.mul(r, new Matrix4f()).mul(f);
-            float sb = Mth.clamp(-m.m02(), -1.0F, 1.0F);
-            float b = (float) Math.asin(sb), a, c;
-            if (Math.abs(sb) < 0.9999F) { a = (float) Math.atan2(m.m12(), m.m22()); c = (float) Math.atan2(m.m01(), m.m00()); }
-            else { a = (float) Math.atan2(-m.m21(), m.m11()); c = 0.0F; }
+            float[] q = MODEL[idx];
             float w = curW;
-            o.x = saved[0] + (-16.0F * q[0] - saved[0]) * w;
-            o.y = saved[1] + (24.016F - 16.0F * q[1] - saved[1]) * w;
-            o.z = saved[2] + (16.0F * q[2] - saved[2]) * w;
-            o.xRot = saved[3] + (a - saved[3]) * w;
-            o.yRot = saved[4] + (b - saved[4]) * w;
-            o.zRot = saved[5] + (c - saved[5]) * w;
+            o.x = saved[0] + (q[0] - saved[0]) * w;
+            o.y = saved[1] + (q[1] - saved[1]) * w;
+            o.z = saved[2] + (q[2] - saved[2]) * w;
+            o.xRot = saved[3] + (q[3] - saved[3]) * w;
+            o.yRot = saved[4] + (q[4] - saved[4]) * w;
+            o.zRot = saved[5] + (q[5] - saved[5]) * w;
             // the stand-in's own fields carry the pose too: layers that copy the parent's part poses (armor, Hematic's
             // blood on armor) read them and so stay attached to the moving body
             this.x = o.x; this.y = o.y; this.z = o.z; this.xRot = o.xRot; this.yRot = o.yRot; this.zRot = o.zRot;
@@ -129,6 +131,18 @@ public final class RiseRender {
         }
     }
 
+    /** One stand-in per real part, kept: nothing is allocated per frame. */
+    private static PartProxy proxyFor(ModelPart orig, int i) {
+        PartProxy p = PROXIES.get(orig);
+        if (p == null) {
+            if (PROXIES.size() > 64) PROXIES.clear();   // models were rebuilt (resource reload)
+            p = new PartProxy(orig, i);
+            PROXIES.put(orig, p);
+        }
+        p.refreshFlags();
+        return p;
+    }
+
     private static boolean swapParts(HumanoidModel<?> m, boolean install) {
         try {
             if (partFields == null) {
@@ -146,7 +160,7 @@ public final class RiseRender {
             if (install) {
                 ORIG[0] = m.rightLeg; ORIG[1] = m.leftLeg; ORIG[2] = m.body; ORIG[3] = m.rightArm;
                 ORIG[4] = m.leftArm; ORIG[5] = m.head; ORIG[6] = m.hat;
-                for (int i = 0; i < 7; i++) partFields[i].set(m, new PartProxy(ORIG[i], i));
+                for (int i = 0; i < 7; i++) partFields[i].set(m, proxyFor(ORIG[i], i));
             } else {
                 for (int i = 0; i < 7; i++) if (ORIG[i] != null) partFields[i].set(m, ORIG[i]);
             }
@@ -162,6 +176,17 @@ public final class RiseRender {
         float br = curRoll;
         if (br != 0.0F) { float nx = RisePose.rollX(x, y, br), ny = RisePose.rollY(x, y, br); x = nx; y = ny; }
         t[0] = x; t[1] = y; t[2] = z; t[3] = a; t[4] = splay; t[5] = roll; t[6] = yaw; t[7] = br;
+        // entity frame -> the part's own terms (x and y flipped, z-y-x angles), once here instead of at every draw of the part
+        TMP_R.identity().rotateZ(rad(br)).rotateY(rad(splay)).rotateZ(rad(roll)).rotateX(rad(a)).rotateY(rad(yaw));
+        FLIP.mul(TMP_R, TMP_M).mul(FLIP);
+        float sb = Mth.clamp(-TMP_M.m02(), -1.0F, 1.0F);
+        float[] m = MODEL[i];
+        m[0] = -16.0F * x;
+        m[1] = 24.016F - 16.0F * y;
+        m[2] = 16.0F * z;
+        m[4] = (float) Math.asin(sb);
+        if (Math.abs(sb) < 0.9999F) { m[3] = (float) Math.atan2(TMP_M.m12(), TMP_M.m22()); m[5] = (float) Math.atan2(TMP_M.m01(), TMP_M.m00()); }
+        else { m[3] = (float) Math.atan2(-TMP_M.m21(), TMP_M.m11()); m[5] = 0.0F; }
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)

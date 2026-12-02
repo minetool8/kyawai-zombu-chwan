@@ -69,6 +69,7 @@ public final class HeadStagger {
         if (mob.getPose() != Pose.STANDING || mob.getBbHeight() < 1.2F) return false;   // crawling / lying / swimming
         if (!mob.onGround() || mob.isInWaterOrBubble() || mob.isPassenger()) return false;
         if (mob.getPersistentData().getBoolean("zombieai_rising")) return false;       // a real get-up is playing
+        if (BodyHeal.crawling(mob)) return false;                                        // crawling on an injured leg
         PerceptionGoal g = PerceptionGoal.of(mob);
         if (g != null && g.isScreaming()) return false;
         return !active(mob);

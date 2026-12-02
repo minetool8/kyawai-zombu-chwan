@@ -489,9 +489,10 @@ public class PerceptionGoal extends Goal {
     private void touchAttack(ServerLevel level) {
         if (isScreaming()) return;
         LivingEntity cur = mob.getTarget();
-        net.minecraft.world.phys.AABB box = mob.getBoundingBox().inflate(0.1);
+        net.minecraft.world.phys.AABB box = null;
         for (Player p : level.players()) {
-            if (!p.isAlive() || !EntitySelector.NO_CREATIVE_OR_SPECTATOR.test(p) || p == cur) continue;
+            if (p == cur || mob.distanceToSqr(p) > 16.0 || !p.isAlive() || !EntitySelector.NO_CREATIVE_OR_SPECTATOR.test(p)) continue;   // far players cannot touch it
+            if (box == null) box = mob.getBoundingBox().inflate(0.1);
             if (!box.intersects(p.getBoundingBox()) || !mob.canAttack(p)) continue;
             setVisualTarget(p);
             return;

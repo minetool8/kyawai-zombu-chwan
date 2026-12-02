@@ -43,7 +43,13 @@ public final class ReactClient {
     private static float bump(float t, float c, float w) { float d = (t - c) / w; return (float) Math.exp(-d * d); }
 
     /** True while a scream / stagger pose of this entity is playing. */
-    public static boolean active(LivingEntity e) { return pose(e, 0.0F) != null; }
+    public static boolean active(LivingEntity e) {
+        if (MAP.isEmpty()) return false;
+        State s = MAP.get(e.getId());
+        if (s == null || e.isBaby() || e.isDeadOrDying()) return false;
+        float dur = s.kind == HitReactPacket.KIND_SCREAM ? Math.max(Math.max(1.0F, s.a) + 2.0F, s.b) : STAGGER_TICKS;
+        return e.level().getGameTime() - s.start < dur;
+    }
 
     /** The running reaction of this entity, or null. */
     public static Result pose(LivingEntity e, float pt) {

@@ -55,6 +55,7 @@ public final class HitReaction {
         AABB box = mob.getBoundingBox();
         BodyBox.Body body = BodyBox.bodyOf(mob);   // non-null while it falls / gets up: the hitbox is the animated body
         int zone = -1;
+        Vec3 rayA = null, rayB = null;   // the line of fire / of the blow, for crawling zombies
         Vec3 hit;
         Vec3 dir;
         double conf = 1.0;   // how reliable the horizontal direction is
@@ -80,6 +81,9 @@ public final class HitReaction {
                 found = big.clip(eye, eye.add(owner.getLookAngle().scale(96.0))).orElse(null);
             }
             hit = found != null ? found : mid;   // never the stale bullet position: that gave heights above the zombie
+            rayA = p.subtract(dir.scale(8.0));
+            rayB = p.add(dir.scale(96.0));
+            if (found == null && eye != null) { rayA = eye; rayB = eye.add(owner.getLookAngle().scale(96.0)); }
             if (body != null) {
                 BodyBox.Contact c = body.trace(p.subtract(dir.scale(8.0)), p.add(dir.scale(96.0)));
                 if (eye != null && c.pos().distanceTo(mob.position()) > 6.0) c = body.trace(eye, eye.add(owner.getLookAngle().scale(96.0)));
@@ -90,6 +94,8 @@ public final class HitReaction {
             LivingEntity attacker = (LivingEntity) owner;
             Vec3 eye = attacker.getEyePosition();
             Vec3 look = attacker.getLookAngle();
+            rayA = eye;
+            rayB = eye.add(look.scale(8.0));
             hit = box.inflate(0.05).clip(eye, eye.add(look.scale(8.0))).orElse(null);
             Vec3 flat = mob.position().subtract(attacker.position());
             dir = new Vec3(flat.x, 0.0, flat.z);
@@ -105,6 +111,12 @@ public final class HitReaction {
             }
         }
         if (body != null && zone < 0) zone = body.zone(hit);
+        if (body == null && rayA != null && BodyHeal.crawling(mob)) {
+            // A crawling zombie: its head is down by the floor, not at the top of the (standing) hitbox. PixelGore's boxes of the
+            // crawling pose decide, so a head shot is a head shot whatever the angle.
+            int cz = BodyHeal.crawlZone(mob, rayA, rayB);
+            if (cz >= 0) zone = cz;
+        }
 
         double h = (hit.y - mob.getY()) / Math.max(0.1, mob.getBbHeight());
         double fx = dir.x;
@@ -132,7 +144,7 @@ public final class HitReaction {
     /** Plays the knock animation for a located hit (head / shoulders / torso). Legs: nothing. */
     public static void react(Mob mob, Hit hit, float amount) {
         if (!ZombieAIConfig.HIT_REACT_ENABLED.get() || hit == null || amount <= 0.0F || !ZombieScale.applies(mob)) return;
-        if (BodyBox.bodyOf(mob) != null) return;   // lying / getting up: the upper-body recoil does not apply
+        if (BodyBox.bodyOf(mob) != null || BodyHeal.crawling(mob)) return;   // lying / crawling / getting up: the upper-body recoil does not apply
         PerceptionGoal g = PerceptionGoal.of(mob);
         if (g == null || g.isScreaming()) return;
         apply(mob, hit.h(), hit.dF(), hit.dR(), hit.lateral(), amount);

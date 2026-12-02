@@ -35,6 +35,12 @@ public final class RiseClient {
         MAP.put(p.entityId, r);
     }
 
+    /** Cheap check for render code that only needs to know whether a rise is running (no allocation). */
+    public static boolean active(LivingEntity e) { return !MAP.isEmpty() && MAP.containsKey(e.getId()); }
+
+    /** Ids of the entities that have a rise running (a copy), empty when none. */
+    public static java.util.Set<Integer> ids() { return MAP.isEmpty() ? java.util.Collections.emptySet() : new java.util.HashSet<>(MAP.keySet()); }
+
     public static final class Time {
         public float t;
         public int variant;
