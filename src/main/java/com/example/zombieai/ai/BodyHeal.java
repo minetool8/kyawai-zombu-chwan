@@ -327,11 +327,34 @@ public final class BodyHeal {
      * damage has passed. The moment the legs carry it again PixelGore stops the crawl; in that same tick the get-up animation
      * starts (lying on the stomach like the crawl), so there is no snap from crawling to standing.
      */
+    /**
+     * PixelGore only grows voxels next to existing ones, so a leg that was shot off completely (empty grid) would stay gone for
+     * ever. Its hip layer (the top layer, where it meets the torso) is put back as the starting point; the leg grows from there.
+     */
+    private static void seedLegs(Object body) throws ReflectiveOperationException {
+        Object form = null;
+        for (Object p : parts) {
+            if (!isLeg(p)) continue;
+            Object g = grid.invoke(body, p);
+            if (g == null || (Integer) count.invoke(g) > 0) continue;
+            if (form == null) form = formM.invoke(body);
+            int w = p.getClass().getField("w").getInt(p), d = p.getClass().getField("d").getInt(p);
+            java.lang.reflect.Method contains = form.getClass().getMethod("contains", Class.forName("com.pixelg.gore.body.BodyPart"), int.class, int.class, int.class);
+            java.lang.reflect.Method set = g.getClass().getMethod("set", int.class, int.class, int.class);
+            for (int x = 0; x < w; x++) {
+                for (int z = 0; z < d; z++) {
+                    if ((Boolean) contains.invoke(form, p, x, 0, z)) set.invoke(g, x, 0, z);
+                }
+            }
+        }
+    }
+
     private static void crawlHeal(Mob mob, Object body) throws ReflectiveOperationException {
         long last = lastDamage.getLong(body);
         if (last != 0L && mob.level().getGameTime() - last < ZombieAIConfig.BODY_HEAL_DELAY_SECONDS.get() * 20L) return;
+        seedLegs(body);                                          // a leg that is gone completely cannot grow back by itself
         long[][] others = saveGrids(body, false);
-        regenerate.invoke(body, voxelsPerStep() * 3, RANDOM);   // random growth: about a third of it lands on the legs
+        regenerate.invoke(body, voxelsPerStep() * 4, RANDOM);   // random growth: only what lands on the legs is kept
         restoreGrids(body, others);                              // everything but the legs stays as it was
         if ((Boolean) isCrawlingM.invoke(body)) return;          // still crawling: the next step goes on
         syncMob(mob, body);                                      // the healed legs reach the clients in this very tick ...

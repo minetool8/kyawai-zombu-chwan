@@ -414,9 +414,9 @@ public final class ZombieAIConfig {
                 .defineInRange("bodyHealVoxelsPerSecond", 12.0, 0.5, 500.0);
         BODY_HEAL_MAX_FRACTION = b.comment("A body only heals this fraction of the damage it took (0.8 = 80%).")
                 .defineInRange("bodyHealMaxFraction", 0.8, 0.0, 1.0);
-        UNDREAD_CHANCE = b.comment("Fraction of zombies that are undread: body damage adds up, and when it reaches their health they die without",
+        UNDREAD_CHANCE = b.comment("Fraction of zombies that are undread (0.5 = half of all zombies that spawn): body damage adds up, and when it reaches their health they die without",
                         "the head being hurt (PixelGore corpse), keep healing while dead and get up again. Needs PixelGore. A head kill is permanent.")
-                .defineInRange("undreadChance", 0.1, 0.0, 1.0);
+                .defineInRange("undreadSpawnChance", 0.5, 0.0, 1.0);   // new key: an old saved 0.1 no longer applies
         UNDREAD_REVIVE_SECONDS = b.comment("Minimum seconds an undread zombie stays down. After that it gets up as soon as its body is healed to the cap.")
                 .defineInRange("undreadReviveSeconds", 10, 3, 3600);
         UNDREAD_CORPSE_HEAL_VOXELS_PER_SECOND = b.comment("How fast the body of a lying undread zombie grows back (voxels per second). It gets up when it is healed",
