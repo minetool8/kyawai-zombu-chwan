@@ -329,6 +329,12 @@ public final class RisePose {
     //   kind 2: shot from behind     - head snaps forward and creeps back, upper body jerks forward, arms thrown forward
 
     /** {fall starts, fall ends, get-up starts, get-up ends, sway at the impact, sway at the start of the fall} */
+    /** Tick of a headshot fall at which the body reaches the ground (for the fall sound). */
+    public static int groundContact(int variant) {
+        if (variant == 4) return 16;
+        return Math.round(sideTimes(Math.max(0, Math.min(2, variant - 5)))[1]);
+    }
+
     private static float[] sideTimes(int kind) {
         switch (kind) {
             case 0: return new float[]{7.0F, 24.0F, 58.0F, 114.0F, 7.0F, -7.0F};

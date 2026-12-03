@@ -34,7 +34,7 @@ public final class HeadStagger {
 
     private static final class State {
         long start, end;
-        boolean fall, pushed;
+        boolean fall, pushed, landed;
         int variant = RiseMath.HEADSHOT_FALL;
         float yaw;
         double kx, kz;
@@ -156,6 +156,11 @@ public final class HeadStagger {
             mob.hurtMarked = true;
         } else if (age >= (st.fall ? FALL_KNOCK_TICKS : KNOCK_TICKS)) {
             mob.setDeltaMovement(0.0, dm.y, 0.0);
+        }
+        if (st.fall && !st.landed && age >= RisePose.groundContact(st.variant)) {
+            st.landed = true;   // the body hits the ground: the thud (never on death - this only runs for a zombie that is alive)
+            mob.level().playSound(null, mob.getX(), mob.getY(), mob.getZ(), com.example.zombieai.ModSounds.BODY_FALL.get(),
+                    net.minecraft.sounds.SoundSource.HOSTILE, 1.0F, 0.92F + mob.getRandom().nextFloat() * 0.16F);
         }
         if (st.fall && age >= FALL_KNOCK_TICKS) {
             // Lying on the ground: the hitbox is the animated body. The mob does not tick (no move() that would

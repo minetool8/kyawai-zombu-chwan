@@ -23,6 +23,9 @@ public final class ModSounds {
     public static final RegistryObject<SoundEvent> SCREAM_DEMON = reg("scream_demon");
     public static final RegistryObject<SoundEvent> SCREAM_COD = reg("scream_cod");
 
+    /** A zombie that falls to the ground (headshot fall): one of five body-fall sounds, see sounds.json. */
+    public static final RegistryObject<SoundEvent> BODY_FALL = reg("body_fall");
+
     /** The three screams; one is chosen at random per scream (or all at once, see config). */
     public static final List<RegistryObject<SoundEvent>> SCREAMS = List.of(SCREAM_ZOMBIE, SCREAM_DEMON, SCREAM_COD);
 

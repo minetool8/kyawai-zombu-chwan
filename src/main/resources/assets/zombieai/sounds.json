@@ -78,5 +78,29 @@
         "type": "event"
       }
     ]
+  },
+  "body_fall": {
+    "sounds": [
+      {
+        "name": "zombieai:body_fall_1",
+        "stream": false
+      },
+      {
+        "name": "zombieai:body_fall_2",
+        "stream": false
+      },
+      {
+        "name": "zombieai:body_fall_3",
+        "stream": false
+      },
+      {
+        "name": "zombieai:body_fall_4",
+        "stream": false
+      },
+      {
+        "name": "zombieai:body_fall_5",
+        "stream": false
+      }
+    ]
   }
 }
