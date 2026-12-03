@@ -201,8 +201,10 @@ public final class BodyHeal {
 
     // ------------------------------------------------------------------ crawling (leg injury): hit zones and recovery
     private static boolean crawlReady, crawlFailed;
-    private static Method isCrawlingM, formM, createGridM, partBoxM, gridToLong, gridFromLong;
-    private static Field gridsF, dirtyF, revF;
+    private static Method isCrawlingM, formM, createGridM, partBoxM, gridToLong, gridFromLong, formContains, gridGet, gridSet;
+    private static Field gridsF, dirtyF, revF, partW, partH, partD;
+    private static final String K_CRAWL = "zombieai_crawlsince";
+    private static final int CRAWL_HARD_CAP_SECONDS = 60;   // after this long the legs are simply made whole, whatever happened
 
     /** Separate from init(): an older / newer PixelGore without these members only loses the crawl features. */
     private static boolean initCrawl() {
@@ -217,7 +219,14 @@ public final class BodyHeal {
             gridsF = state.getField("grids");
             dirtyF = state.getField("dirty");
             revF = state.getField("revision");
-            createGridM = Class.forName("com.pixelg.gore.body.BodyForm").getMethod("createGrid", part);
+            Class<?> formC = Class.forName("com.pixelg.gore.body.BodyForm");
+            createGridM = formC.getMethod("createGrid", part);
+            formContains = formC.getMethod("contains", part, int.class, int.class, int.class);
+            gridGet = vg.getMethod("get", int.class, int.class, int.class);
+            gridSet = vg.getMethod("set", int.class, int.class, int.class);
+            partW = part.getField("w");
+            partH = part.getField("h");
+            partD = part.getField("d");
             partBoxM = Class.forName("com.pixelg.gore.body.CrawlPose").getMethod("partBox", net.minecraft.world.entity.LivingEntity.class, part);
             gridToLong = vg.getMethod("toLongArray");
             gridFromLong = vg.getMethod("fromLongArray", long[].class);
@@ -323,42 +332,112 @@ public final class BodyHeal {
     }
 
     /**
-     * A crawling zombie heals its LEGS (and only them, by PixelGore's own growth rules) once the heal delay since its last
-     * damage has passed. The moment the legs carry it again PixelGore stops the crawl; in that same tick the get-up animation
-     * starts (lying on the stomach like the crawl), so there is no snap from crawling to standing.
+     * A crawling zombie heals its LEGS after the heal delay (counted from when it was first seen crawling or hurt last, whichever
+     * is later). The moment PixelGore lets the legs carry it again, the get-up animation starts in the same tick, so there is no
+     * snap from crawling to standing. If the growth has not ended the crawl after {@link #CRAWL_HARD_CAP_SECONDS} the legs are
+     * made whole at once: a crawler never stays down for ever.
      */
-    /**
-     * PixelGore only grows voxels next to existing ones, so a leg that was shot off completely (empty grid) would stay gone for
-     * ever. Its hip layer (the top layer, where it meets the torso) is put back as the starting point; the leg grows from there.
-     */
-    private static void seedLegs(Object body) throws ReflectiveOperationException {
-        Object form = null;
+    private static void crawlHeal(Mob mob, Object body, CompoundTag d) throws ReflectiveOperationException {
+        long now = mob.level().getGameTime();
+        if (!d.contains(K_CRAWL)) d.putLong(K_CRAWL, now);
+        long since = d.getLong(K_CRAWL);
+        long last = lastDamage.getLong(body);
+        long delay = ZombieAIConfig.BODY_HEAL_DELAY_SECONDS.get() * 20L;
+        long from = last > 0L && last <= now ? Math.max(since, last) : since;   // a hit restarts the wait
+        if (now - from < delay) {
+            logCrawl(mob, body, "waiting for the heal delay");
+            return;
+        }
+        boolean forced = now - since > delay + CRAWL_HARD_CAP_SECONDS * 20L;
+        int grown = forced ? fillLegs(body) : growLegs(body, Math.max(6, voxelsPerStep() * 4));
+        logCrawl(mob, body, forced ? "legs made whole (hard cap)" : "legs grew " + grown + " voxels");
+        if ((Boolean) isCrawlingM.invoke(body)) return;          // still crawling: the next step goes on
+        d.remove(K_CRAWL);
+        syncMob(mob, body);                                      // the healed legs reach the clients in this very tick ...
+        boolean ok = canGetUp(mob);
+        ZombieAIMod.LOGGER.info("[crawl] {} can walk again: {}", mob.getUUID(), ok ? "get-up starts" : "stands without the animation (busy / in water)");
+        if (ok) UndreadEvents.startLiveRise(mob, RiseMath.STOMACH);   // ... together with the get-up
+    }
+
+    private static void touched(Object body) throws ReflectiveOperationException {
+        dirtyF.setBoolean(body, true);
+        revF.setInt(body, revF.getInt(body) + 1);
+    }
+
+    /** Both legs whole again at once. @return voxels in the legs afterwards */
+    private static int fillLegs(Object body) throws ReflectiveOperationException {
+        Object form = formM.invoke(body);
+        @SuppressWarnings("unchecked")
+        java.util.Map<Object, Object> grids = (java.util.Map<Object, Object>) gridsF.get(body);
         for (Object p : parts) {
-            if (!isLeg(p)) continue;
+            if (isLeg(p)) grids.put(p, createGridM.invoke(form, p));
+        }
+        touched(body);
+        return 0;
+    }
+
+    /**
+     * Grows the missing leg voxels back, the foot end first and the hip end last. PixelGore lets a zombie walk again only when
+     * the hip layers of a leg are filled, so the zombie stands up when the legs are (nearly) whole, not on a stump. Works on a
+     * leg that is gone completely too (PixelGore's own growth cannot start from nothing). @return voxels grown
+     */
+    private static int growLegs(Object body, int want) throws ReflectiveOperationException {
+        Object form = formM.invoke(body);
+        int left = want;
+        for (Object p : parts) {
+            if (!isLeg(p) || left <= 0) continue;
             Object g = grid.invoke(body, p);
-            if (g == null || (Integer) count.invoke(g) > 0) continue;
-            if (form == null) form = formM.invoke(body);
-            int w = p.getClass().getField("w").getInt(p), d = p.getClass().getField("d").getInt(p);
-            java.lang.reflect.Method contains = form.getClass().getMethod("contains", Class.forName("com.pixelg.gore.body.BodyPart"), int.class, int.class, int.class);
-            java.lang.reflect.Method set = g.getClass().getMethod("set", int.class, int.class, int.class);
-            for (int x = 0; x < w; x++) {
-                for (int z = 0; z < d; z++) {
-                    if ((Boolean) contains.invoke(form, p, x, 0, z)) set.invoke(g, x, 0, z);
+            if (g == null) continue;
+            int w = partW.getInt(p), h = partH.getInt(p), dd = partD.getInt(p);
+            for (int y = h - 1; y >= 0 && left > 0; y--) {
+                for (int x = 0; x < w && left > 0; x++) {
+                    for (int z = 0; z < dd && left > 0; z++) {
+                        if ((Boolean) formContains.invoke(form, p, x, y, z) && !(Boolean) gridGet.invoke(g, x, y, z)) {
+                            gridSet.invoke(g, x, y, z);
+                            left--;
+                        }
+                    }
                 }
             }
         }
+        if (left < want) touched(body);
+        return want - left;
     }
 
-    private static void crawlHeal(Mob mob, Object body) throws ReflectiveOperationException {
-        long last = lastDamage.getLong(body);
-        if (last != 0L && mob.level().getGameTime() - last < ZombieAIConfig.BODY_HEAL_DELAY_SECONDS.get() * 20L) return;
-        seedLegs(body);                                          // a leg that is gone completely cannot grow back by itself
-        long[][] others = saveGrids(body, false);
-        regenerate.invoke(body, voxelsPerStep() * 4, RANDOM);   // random growth: only what lands on the legs is kept
-        restoreGrids(body, others);                              // everything but the legs stays as it was
-        if ((Boolean) isCrawlingM.invoke(body)) return;          // still crawling: the next step goes on
-        syncMob(mob, body);                                      // the healed legs reach the clients in this very tick ...
-        if (canGetUp(mob)) UndreadEvents.startLiveRise(mob, RiseMath.STOMACH);   // ... together with the get-up
+    /** For /zombieai test crawl: takes one leg off a zombie so it crawls. @return true when it now crawls */
+    public static boolean makeCrawler(Mob mob) {
+        if (!PIXELGORE || !initCrawl()) return false;
+        try {
+            Object body = bodyOf(mob);
+            if (body == null) return false;
+            for (Object p : parts) {
+                if (!isLeg(p)) continue;
+                Object g = grid.invoke(body, p);
+                if (g == null) continue;
+                long[] words = (long[]) gridToLong.invoke(g);
+                gridFromLong.invoke(g, (Object) new long[words.length]);   // the whole leg is gone
+                break;
+            }
+            touched(body);
+            syncMob(mob, body);
+            return (Boolean) isCrawlingM.invoke(body);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            ZombieAIMod.LOGGER.warn("[crawl] could not take a leg off", e);
+            return false;
+        }
+    }
+
+    private static void logCrawl(Mob mob, Object body, String what) {
+        if (mob.tickCount % 100 >= 10) return;   // about every 5 seconds per zombie
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (Object p : parts) {
+                if (!isLeg(p)) continue;
+                Object g = grid.invoke(body, p);
+                sb.append(' ').append(p).append('=').append(g == null ? -1 : (Integer) count.invoke(g));
+            }
+            ZombieAIMod.LOGGER.info("[crawl] {} crawling, {} (leg voxels:{})", mob.getUUID(), what, sb);
+        } catch (ReflectiveOperationException | RuntimeException ignored) { }
     }
 
     /** Called every tick on the server for zombies / husks; works every 10th tick. */
@@ -371,10 +450,16 @@ public final class BodyHeal {
             Object body = bodyOf(mob);
             if (body == null) return;
             CompoundTag d = mob.getPersistentData();
-            boolean crawling = recover && initCrawl() && (Boolean) isCrawlingM.invoke(body);
-            if (crawling) {
-                crawlHeal(mob, body);   // only the legs grow, until it can walk again
-                return;
+            boolean crawling = false;
+            if (recover && initCrawl()) {
+                try {
+                    crawling = (Boolean) isCrawlingM.invoke(body);
+                    if (crawling) crawlHeal(mob, body, d);   // only the legs grow, until it can walk again
+                    else if (d.contains(K_CRAWL)) d.remove(K_CRAWL);
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    if (mob.tickCount % 200 < 10) ZombieAIMod.LOGGER.warn("[crawl] a recovery step failed (tried again later)", e);
+                }
+                if (crawling) return;
             }
             if (!heal) return;
             trackParts(body, d);

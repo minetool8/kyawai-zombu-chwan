@@ -59,6 +59,7 @@ public final class ZombieAICommand {
                         .requires(ZombieAICommand::canConfigure)
                         .executes(ctx -> testHelp(ctx.getSource()))
                         .then(Commands.literal("undread").executes(ctx -> testUndread(ctx.getSource())))
+                        .then(Commands.literal("crawl").executes(ctx -> testCrawl(ctx.getSource())))
                         .then(Commands.literal("scream").executes(ctx -> testScream(ctx.getSource(), false)))
                         .then(Commands.literal("screamcall").executes(ctx -> testScream(ctx.getSource(), true)))
                         .then(Commands.literal("getup1").executes(ctx -> testAnim(ctx.getSource(), "getup1")))
@@ -188,7 +189,7 @@ public final class ZombieAICommand {
     private static final String TEST_HELP = "/zombieai test <name>: getup1 (normal, on the back), getup2 (on the stomach), "
             + "getup3 (broken legs, back), getup4 (broken legs, stomach); var1stagger..var4stagger and var1fall..var4fall "
             + "(var1 = shot from the front = the default, var2 = from its right, var3 = from its left, var4 = from behind); "
-            + "scream, screamcall (the scream calls the zombies around), undread.";
+            + "scream, screamcall (the scream calls the zombies around), undread, crawl (a zombie without a leg: it gets up when the leg has regrown).";
 
     private static int testHelp(CommandSourceStack src) {
         src.sendSuccess(() -> Component.literal(TEST_HELP), false);
@@ -264,6 +265,29 @@ public final class ZombieAICommand {
         src.sendSuccess(() -> Component.literal("Undread zombie spawned. Shoot its body until the damage adds up to its health ("
                 + (int) z.getMaxHealth() + "): it dies, heals, and gets up. [build 21] " + com.example.zombieai.ai.BodyHeal.statusText()
                 + ". (Turn on hitDebug in the config to see each step in chat.)"), false);
+        return 1;
+    }
+
+    /** /zombieai test crawl: a zombie 4 blocks in front of you that has lost a leg. It should get up by itself after a while. */
+    private static int testCrawl(CommandSourceStack src) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        ServerLevel level = player.serverLevel();
+        net.minecraft.world.entity.monster.Zombie z = net.minecraft.world.entity.EntityType.ZOMBIE.create(level);
+        if (z == null) {
+            src.sendFailure(Component.literal("Could not create a zombie."));
+            return 0;
+        }
+        net.minecraft.world.phys.Vec3 look = player.getLookAngle();
+        double len = Math.max(1.0E-4, Math.sqrt(look.x * look.x + look.z * look.z));
+        z.moveTo(player.getX() + look.x / len * 4.0, player.getY(), player.getZ() + look.z / len * 4.0);
+        z.setPersistenceRequired();
+        z.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE, 20 * 60 * 5, 0, false, false));
+        level.addFreshEntity(z);
+        boolean crawls = com.example.zombieai.ai.BodyHeal.makeCrawler(z);
+        src.sendSuccess(() -> Component.literal(crawls
+                ? "Crawling zombie spawned (a leg is gone). It should get up when the leg has regrown; the log shows [crawl] lines."
+                : "Zombie spawned but it does not crawl: " + com.example.zombieai.ai.BodyHeal.statusText()), false);
         return 1;
     }
 

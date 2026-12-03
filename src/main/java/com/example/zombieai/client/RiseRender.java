@@ -88,12 +88,6 @@ public final class RiseRender {
             return java.util.stream.Stream.concat(java.util.stream.Stream.of(this), orig.getAllParts());
         }
 
-        /** PixelGore may have changed the real part's flags since the stand-in was made. */
-        void refreshFlags() {
-            this.skipDraw = orig.skipDraw;
-            this.visible = orig.visible;
-        }
-
         private void pose() {
             ModelPart o = orig;
             saved[0] = o.x; saved[1] = o.y; saved[2] = o.z; saved[3] = o.xRot; saved[4] = o.yRot; saved[5] = o.zRot;
@@ -139,7 +133,8 @@ public final class RiseRender {
             p = new PartProxy(orig, i);
             PROXIES.put(orig, p);
         }
-        p.refreshFlags();
+        p.skipDraw = orig.skipDraw;   // the flags of the real part now (PixelGore sets them anew every frame)
+        p.visible = orig.visible;
         return p;
     }
 
