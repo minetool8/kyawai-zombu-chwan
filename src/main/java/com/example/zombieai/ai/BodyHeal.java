@@ -204,7 +204,7 @@ public final class BodyHeal {
     private static Method isCrawlingM, formM, createGridM, partBoxM, gridToLong, gridFromLong, formContains, gridGet, gridSet;
     private static Field gridsF, dirtyF, revF, partW, partH, partD;
     private static final String K_CRAWL = "zombieai_crawlsince";
-    private static final int CRAWL_HARD_CAP_SECONDS = 60;   // after this long the legs are simply made whole, whatever happened
+    private static final int CRAWL_HARD_CAP_SECONDS = 600;   // a crawler that has made no progress for this long gets its legs made whole
 
     /** Separate from init(): an older / newer PixelGore without these members only loses the crawl features. */
     private static boolean initCrawl() {
@@ -349,8 +349,19 @@ public final class BodyHeal {
             return;
         }
         boolean forced = now - since > delay + CRAWL_HARD_CAP_SECONDS * 20L;
-        int grown = forced ? fillLegs(body) : growLegs(body, Math.max(6, voxelsPerStep() * 4));
-        logCrawl(mob, body, forced ? "legs made whole (hard cap)" : "legs grew " + grown + " voxels");
+        int grown = 0;
+        if (forced) {
+            fillLegs(body);
+        } else {
+            // The same speed as the ordinary body healing (bodyHealVoxelsPerSecond), and in the order of a body: the torso
+            // first, the legs only once the torso is whole again.
+            int budget = Math.max(1, voxelsPerStep());
+            Object form = formM.invoke(body);
+            grown = growParts(body, form, false, budget);
+            if (grown < budget) grown += growParts(body, form, true, budget - grown);
+            if (grown > 0) touched(body);
+        }
+        logCrawl(mob, body, forced ? "legs made whole (hard cap)" : "healed " + grown + " voxels (torso first, then the legs)");
         if ((Boolean) isCrawlingM.invoke(body)) return;          // still crawling: the next step goes on
         d.remove(K_CRAWL);
         syncMob(mob, body);                                      // the healed legs reach the clients in this very tick ...
@@ -377,15 +388,16 @@ public final class BodyHeal {
     }
 
     /**
-     * Grows the missing leg voxels back, the foot end first and the hip end last. PixelGore lets a zombie walk again only when
-     * the hip layers of a leg are filled, so the zombie stands up when the legs are (nearly) whole, not on a stump. Works on a
-     * leg that is gone completely too (PixelGore's own growth cannot start from nothing). @return voxels grown
+     * Grows missing voxels back: of the torso (legs = false) or of the legs (legs = true), the lower end first. PixelGore lets a
+     * zombie walk again only when the hip layers of a leg are filled, so it stands up when its legs are (nearly) whole, not on
+     * a stump. Works on a part that is gone completely too (PixelGore's own growth cannot start from nothing).
+     * @return voxels grown (less than {@code want} means this part is whole)
      */
-    private static int growLegs(Object body, int want) throws ReflectiveOperationException {
-        Object form = formM.invoke(body);
+    private static int growParts(Object body, Object form, boolean legs, int want) throws ReflectiveOperationException {
         int left = want;
         for (Object p : parts) {
-            if (!isLeg(p) || left <= 0) continue;
+            boolean isTorso = p.toString().equalsIgnoreCase("TORSO");
+            if (left <= 0 || (legs ? !isLeg(p) : !isTorso)) continue;
             Object g = grid.invoke(body, p);
             if (g == null) continue;
             int w = partW.getInt(p), h = partH.getInt(p), dd = partD.getInt(p);
@@ -400,7 +412,6 @@ public final class BodyHeal {
                 }
             }
         }
-        if (left < want) touched(body);
         return want - left;
     }
 
