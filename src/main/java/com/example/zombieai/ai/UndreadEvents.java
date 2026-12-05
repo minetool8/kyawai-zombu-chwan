@@ -176,6 +176,7 @@ public final class UndreadEvents {
     private static final class RiseState {
         long sent = -1;            // game time the clients were told to start (-1: not yet)
         int variant;
+        float roll;                // how far the body lay turned onto its side
         float[] limbs;             // where the limbs were when it fell (procedural get-up), or null
         int total = -1, seed;      // length / seed of a procedural get-up (their length is worked out, not a constant)
         double ox, oy, oz;
@@ -219,6 +220,24 @@ public final class UndreadEvents {
         }
     }
 
+    /**
+     * The lying body is solid: another zombie that stands inside the box of the body (as drawn) is pushed out of it, so no body
+     * ends up inside another one. Zombies that are getting up themselves are not pushed (they do not move), they are pushed by
+     * the others instead.
+     */
+    private static void keepOthersOut(ServerLevel level, Mob m) {
+        net.minecraft.world.phys.AABB box = m.getBoundingBox();
+        for (Mob o : level.getEntitiesOfClass(Mob.class, box.inflate(0.05), e -> e != m && e.isAlive() && ZombieScale.applies(e) && !RISING.containsKey(e))) {
+            net.minecraft.world.phys.AABB ob = o.getBoundingBox();
+            double ox = Math.min(box.maxX - ob.minX, ob.maxX - box.minX), oz = Math.min(box.maxZ - ob.minZ, ob.maxZ - box.minZ);
+            if (ox <= 0.0 || oz <= 0.0) continue;
+            double push = 0.10;
+            net.minecraft.world.phys.Vec3 c = box.getCenter(), oc = ob.getCenter();
+            if (ox < oz) o.push(Math.signum(oc.x - c.x) * push, 0.0, 0.0);
+            else o.push(0.0, 0.0, Math.signum(oc.z - c.z) * push);
+        }
+    }
+
     private static void tickRising(ServerLevel level) {
         if (RISING.isEmpty()) return;
         long now = level.getGameTime();
@@ -248,12 +267,13 @@ public final class UndreadEvents {
                             new net.minecraft.world.phys.Vec3(-Math.sin(rad) * (d - st.moved), 0.0, Math.cos(rad) * (d - st.moved)));
                     st.moved = d;
                 }
-                BodyBox.apply(m, st.variant, ticks, st.moved);   // the hitbox is the body as it is drawn
+                BodyBox.apply(m, st.variant, ticks, st.moved, st.roll, st.seed, st.limbs);   // the hitbox is the body as it is drawn
+                if ((ticks & 1L) == 0L) keepOthersOut(level, m);
                 return false;
             }
             // done. Broken legs: the zombie is held (not frozen) until the crawl of the other mod has started
             if (RiseMath.broken(st.variant) && ticks < total + 100 && m.getPose() != net.minecraft.world.entity.Pose.SWIMMING) {
-                BodyBox.apply(m, st.variant, total - 0.01F, st.moved);
+                BodyBox.apply(m, st.variant, total - 0.01F, st.moved, st.roll, st.seed, st.limbs);
                 return false;
             }
             endRise(m);
@@ -502,6 +522,7 @@ public final class UndreadEvents {
             st.seed = seed;
             st.total = RiseMath.isProcedural(variant) ? ProcPose.plan(variant == RiseMath.PROC_FRONT, startRoll, seed, limbs).total() : RiseMath.total(variant);
             st.limbs = limbs;
+            st.roll = startRoll;
             st.ox = x; st.oy = y; st.oz = z;
             st.yaw = mob.getYRot();
             RISING.put(mob, st);

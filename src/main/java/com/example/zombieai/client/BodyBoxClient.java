@@ -40,7 +40,7 @@ public final class BodyBoxClient {
             RiseClient.Time tm = RiseClient.time(mob, 0.0F);
             boolean on = tm != null && !(RiseMath.isFall(tm.variant) && tm.t < FALL_KNOCK_TICKS) && !mob.isDeadOrDying();
             if (on) {
-                BodyBox.apply(mob, tm.variant, tm.t, tm.moved);
+                BodyBox.apply(mob, tm.variant, tm.t, tm.moved, tm.roll, tm.seed, tm.limbs);
                 BOXED.add(mob);
             } else if (BOXED.remove(mob)) {
                 BodyBox.clear(mob);

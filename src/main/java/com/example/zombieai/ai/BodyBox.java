@@ -29,7 +29,12 @@ public final class BodyBox {
 
     /** Makes the mob's real hitbox the animated body. Call every tick while the pose plays (server AND client). */
     public static void apply(Mob mob, int variant, float t, float moved) {
-        Body b = of(mob, variant, t, moved);
+        apply(mob, variant, t, moved, 0.0F, 0, null);
+    }
+
+    /** With what makes a procedural get-up different for each zombie (side roll, seed, where the limbs were), so the box is the body as drawn. */
+    public static void apply(Mob mob, int variant, float t, float moved, float roll, int seed, float[] limbs) {
+        Body b = of(mob, variant, t, moved, roll, seed, limbs);
         mob.setBoundingBox(b.box);
         CURRENT.put(mob, b);
     }
@@ -121,7 +126,11 @@ public final class BodyBox {
      *                server; the pose is anchored to where it started)
      */
     public static Body of(Mob mob, int variant, float t, float moved) {
-        RisePose.Out o = RisePose.pose(variant, t);
+        return of(mob, variant, t, moved, 0.0F, 0, null);
+    }
+
+    public static Body of(Mob mob, int variant, float t, float moved, float roll, int seed, float[] limbs) {
+        RisePose.Out o = RisePose.pose(variant, t, roll, seed, limbs);
         float dz = RiseMath.isFall(variant) ? 0.0F : moved;
         float sg = scaleOf(mob);
         double rad = Math.toRadians(mob.yBodyRot);
