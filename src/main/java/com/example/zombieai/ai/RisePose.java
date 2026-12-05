@@ -98,6 +98,12 @@ public final class RisePose {
         return o;
     }
 
+    /** The same with the limbs as the ragdoll left them (the procedural get-ups start from them). */
+    public static Out pose(int variant, float t, float startRoll, int seed, float[] limbs) {
+        if (RiseMath.isProcedural(variant)) return ProcPose.pose(variant == RiseMath.PROC_FRONT, startRoll, seed, t, limbs);
+        return pose(variant, t, startRoll);
+    }
+
     /** The pose of tick t; the procedural get-ups also need the seed of the zombie (every one gets up differently). */
     public static Out pose(int variant, float t, float startRoll, int seed) {
         if (RiseMath.isProcedural(variant)) return ProcPose.pose(variant == RiseMath.PROC_FRONT, startRoll, seed, t);

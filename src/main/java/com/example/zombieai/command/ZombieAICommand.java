@@ -70,6 +70,8 @@ public final class ZombieAICommand {
                         .then(Commands.literal("procfront").executes(ctx -> testAnim(ctx.getSource(), "procfront")))
                         .then(Commands.literal("procside").executes(ctx -> testAnim(ctx.getSource(), "procside")))
                         .then(Commands.literal("procsidefront").executes(ctx -> testAnim(ctx.getSource(), "procsidefront")))
+                        .then(Commands.literal("procweird").executes(ctx -> testAnim(ctx.getSource(), "procweird")))
+                        .then(Commands.literal("procweirdfront").executes(ctx -> testAnim(ctx.getSource(), "procweirdfront")))
                         .then(Commands.literal("var1stagger").executes(ctx -> testAnim(ctx.getSource(), "var1stagger")))
                         .then(Commands.literal("var2stagger").executes(ctx -> testAnim(ctx.getSource(), "var2stagger")))
                         .then(Commands.literal("var3stagger").executes(ctx -> testAnim(ctx.getSource(), "var3stagger")))
@@ -231,9 +233,18 @@ public final class ZombieAICommand {
 
         if (name.startsWith("proc")) {
             // the procedural get-up: on the back / on the stomach, or lying turned onto its side (random side each time)
-            boolean fr = name.equals("procfront") || name.equals("procsidefront");
+            boolean fr = name.equals("procfront") || name.equals("procsidefront") || name.equals("procweirdfront");
             float roll = name.contains("side") ? (level.random.nextBoolean() ? 1.0F : -1.0F) * (55.0F + level.random.nextInt(35)) : 0.0F;
-            if (!UndreadEvents.testGetUp(level, z, yaw, fr ? com.example.zombieai.ai.RiseMath.PROC_FRONT : com.example.zombieai.ai.RiseMath.PROC_BACK, roll)) {
+            float[] limbs = null;
+            if (name.startsWith("procweird")) {
+                // a ragdoll that fell badly: arms and legs flung into odd positions, head turned, torso a little off
+                java.util.Random rr = new java.util.Random(level.random.nextLong());
+                float base = fr ? -90.0F : 90.0F;
+                limbs = new float[]{base + (rr.nextFloat() - 0.5F) * 24.0F, base + (rr.nextFloat() - 0.5F) * 90.0F,
+                        -120.0F + rr.nextFloat() * 280.0F, -120.0F + rr.nextFloat() * 280.0F, (rr.nextFloat() - 0.5F) * 160.0F, (rr.nextFloat() - 0.5F) * 160.0F,
+                        base + (rr.nextFloat() - 0.5F) * 120.0F, base + (rr.nextFloat() - 0.5F) * 120.0F, (rr.nextFloat() - 0.5F) * 70.0F, (rr.nextFloat() - 0.5F) * 70.0F};
+            }
+            if (!UndreadEvents.testGetUp(level, z, yaw, fr ? com.example.zombieai.ai.RiseMath.PROC_FRONT : com.example.zombieai.ai.RiseMath.PROC_BACK, roll, limbs)) {
                 src.sendFailure(Component.literal("Could not start the get-up."));
                 return 0;
             }

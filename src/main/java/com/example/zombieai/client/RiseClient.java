@@ -19,7 +19,7 @@ import java.util.Map;
 public final class RiseClient {
     private RiseClient() {}
 
-    private static final class Rise { long start; int total, variant, seed; double x, z; float roll; }
+    private static final class Rise { long start; int total, variant, seed; double x, z; float roll; float[] limbs; }
     private static final Map<Integer, Rise> MAP = new HashMap<>();
 
     public static void accept(RisePacket p) {
@@ -30,6 +30,7 @@ public final class RiseClient {
         r.variant = Mth.clamp(p.variant, 0, 9);
         r.total = RiseMath.isProcedural(r.variant) ? Math.max(20, p.ticks) : RiseMath.total(r.variant);
         r.seed = p.seed;
+        r.limbs = p.limbs;
         r.roll = p.roll;
         var e = mc.level.getEntity(p.entityId);
         if (e != null) { r.x = e.getX(); r.z = e.getZ(); }
@@ -46,6 +47,7 @@ public final class RiseClient {
     public static final class Time {
         public float t;
         public int variant;
+        public float[] limbs; // where the limbs were when it fell (procedural get-up)
         public int seed;      // of the procedural get-up
         public float roll;    // degrees the body started turned onto its side
         public float moved;   // blocks the entity has really moved since the start (it crawls forward on the server)
@@ -67,6 +69,7 @@ public final class RiseClient {
         o.variant = r.variant;
         o.roll = r.roll;
         o.seed = r.seed;
+        o.limbs = r.limbs;
         o.moved = (float) Math.hypot(e.getX() - r.x, e.getZ() - r.z);
         return o;
     }
