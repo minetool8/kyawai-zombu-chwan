@@ -196,7 +196,7 @@ public final class RiseRender {
         float dz = 0.0F;
         curW = 1.0F;
         if (tm != null) {
-            o = RisePose.pose(tm.variant, tm.t);
+            o = RisePose.pose(tm.variant, tm.t, tm.roll, tm.seed);
             // the crawling get-ups really move forward; the headshot fall is drawn where the zombie is (it was pushed back by the hit)
             dz = RiseMath.isFall(tm.variant) ? 0.0F : tm.moved;
         } else {
@@ -275,7 +275,7 @@ public final class RiseRender {
     private static boolean multipass(RenderLivingEvent.Pre<?, ?> ev, LivingEntity e, RiseClient.Time tm, float pt) {
         LivingEntityRenderer r = ev.getRenderer();
         if (!(r.getModel() instanceof HumanoidModel m)) return false;
-        RisePose.Out o = RisePose.pose(tm.variant, tm.t);
+        RisePose.Out o = RisePose.pose(tm.variant, tm.t, tm.roll, tm.seed);
         float dz = tm.moved;
         float s = ZombieScale.of(e);
         float g = e instanceof Husk ? 1.0625F : 1.0F;
@@ -389,7 +389,7 @@ public final class RiseRender {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void own(RenderLivingEvent.Pre<?, ?> ev, LivingEntity e, RiseClient.Time tm, float pt) {
         HumanoidModel<?> m = (HumanoidModel<?>) ev.getRenderer().getModel();
-        RisePose.Out o = RisePose.pose(tm.variant, tm.t);
+        RisePose.Out o = RisePose.pose(tm.variant, tm.t, tm.roll, tm.seed);
         float dz = tm.moved;
         float yaw = Mth.rotLerp(pt, e.yBodyRotO, e.yBodyRot);
         VertexConsumer vc = ev.getMultiBufferSource().getBuffer(skinType(ev, e, yaw, pt));

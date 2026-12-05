@@ -66,6 +66,10 @@ public final class ZombieAICommand {
                         .then(Commands.literal("getup2").executes(ctx -> testAnim(ctx.getSource(), "getup2")))
                         .then(Commands.literal("getup3").executes(ctx -> testAnim(ctx.getSource(), "getup3")))
                         .then(Commands.literal("getup4").executes(ctx -> testAnim(ctx.getSource(), "getup4")))
+                        .then(Commands.literal("procback").executes(ctx -> testAnim(ctx.getSource(), "procback")))
+                        .then(Commands.literal("procfront").executes(ctx -> testAnim(ctx.getSource(), "procfront")))
+                        .then(Commands.literal("procside").executes(ctx -> testAnim(ctx.getSource(), "procside")))
+                        .then(Commands.literal("procsidefront").executes(ctx -> testAnim(ctx.getSource(), "procsidefront")))
                         .then(Commands.literal("var1stagger").executes(ctx -> testAnim(ctx.getSource(), "var1stagger")))
                         .then(Commands.literal("var2stagger").executes(ctx -> testAnim(ctx.getSource(), "var2stagger")))
                         .then(Commands.literal("var3stagger").executes(ctx -> testAnim(ctx.getSource(), "var3stagger")))
@@ -187,7 +191,7 @@ public final class ZombieAICommand {
     }
 
     private static final String TEST_HELP = "/zombieai test <name>: getup1 (normal, on the back), getup2 (on the stomach), "
-            + "getup3 (broken legs, back), getup4 (broken legs, stomach); var1stagger..var4stagger and var1fall..var4fall "
+            + "getup3 (broken legs, back), getup4 (broken legs, stomach); var1stagger..var4stagger and var1fall..var4fall; procback, procfront, procside, procsidefront (the procedural get-up) "
             + "(var1 = shot from the front = the default, var2 = from its right, var3 = from its left, var4 = from behind); "
             + "scream, screamcall (the scream calls the zombies around), undread, crawl (a zombie without a leg: it gets up when the leg has regrown).";
 
@@ -225,7 +229,15 @@ public final class ZombieAICommand {
         z.addEffect(new net.minecraft.world.effect.MobEffectInstance(
                 net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE, 20 * 60 * 5, 0, false, false));
 
-        if (name.startsWith("getup")) {
+        if (name.startsWith("proc")) {
+            // the procedural get-up: on the back / on the stomach, or lying turned onto its side (random side each time)
+            boolean fr = name.equals("procfront") || name.equals("procsidefront");
+            float roll = name.contains("side") ? (level.random.nextBoolean() ? 1.0F : -1.0F) * (55.0F + level.random.nextInt(35)) : 0.0F;
+            if (!UndreadEvents.testGetUp(level, z, yaw, fr ? com.example.zombieai.ai.RiseMath.PROC_FRONT : com.example.zombieai.ai.RiseMath.PROC_BACK, roll)) {
+                src.sendFailure(Component.literal("Could not start the get-up."));
+                return 0;
+            }
+        } else if (name.startsWith("getup")) {
             int variant = Integer.parseInt(name.substring(5)) - 1;   // getup1 = 0 ... getup4 = 3
             if (!UndreadEvents.testGetUp(level, z, yaw, variant)) {
                 src.sendFailure(Component.literal("Could not start the get-up."));

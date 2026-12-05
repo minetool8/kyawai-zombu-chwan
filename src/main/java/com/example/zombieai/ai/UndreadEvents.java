@@ -176,10 +176,13 @@ public final class UndreadEvents {
     private static final class RiseState {
         long sent = -1;            // game time the clients were told to start (-1: not yet)
         int variant;
+        int total = -1, seed;      // length / seed of a procedural get-up (their length is worked out, not a constant)
         double ox, oy, oz;
         float yaw;
         float moved;
     }
+
+    private static int totalOf(RiseState st) { return st.total > 0 ? st.total : RiseMath.total(st.variant); }
 
     private static final java.util.Map<Mob, RiseState> RISING = new java.util.IdentityHashMap<>();
     private static final String K_RISING = "zombieai_rising";
@@ -189,7 +192,7 @@ public final class UndreadEvents {
         RiseState st = RISING.get(m);
         if (st == null || st.sent < 0) return null;
         long ticks = m.level().getGameTime() - st.sent;
-        int total = RiseMath.total(st.variant);
+        int total = totalOf(st);
         if (ticks >= total) {
             if (!(RiseMath.broken(st.variant) && ticks < total + 100 && m.getPose() != net.minecraft.world.entity.Pose.SWIMMING)) return null;
             return new float[]{st.variant, total - 0.01F, st.moved};
@@ -200,7 +203,7 @@ public final class UndreadEvents {
     private static boolean frozen(Mob m) {
         RiseState st = RISING.get(m);
         if (st == null) return false;
-        return st.sent < 0 || m.level().getGameTime() - st.sent < RiseMath.total(st.variant);
+        return st.sent < 0 || m.level().getGameTime() - st.sent < totalOf(st);
     }
 
     /** The zombie does not tick at all while it gets up: no walking, turning, following, no other mod's movement. */
@@ -227,7 +230,7 @@ public final class UndreadEvents {
             m.setTarget(null);
             if (st.sent < 0) { m.setDeltaMovement(0.0, 0.0, 0.0); return false; }
             long ticks = now - st.sent;
-            int total = RiseMath.total(st.variant);
+            int total = totalOf(st);
             if (ticks < total) {
                 m.setDeltaMovement(0.0, 0.0, 0.0);
                 m.setYRot(st.yaw);
@@ -264,8 +267,13 @@ public final class UndreadEvents {
      */
     public static boolean startLiveRise(Mob mob, int variant) {
         if (!(mob.level() instanceof ServerLevel level) || RISING.containsKey(mob)) return false;
+        if (ZombieAIConfig.PROCEDURAL_GETUP.get() && variant == RiseMath.STOMACH) variant = RiseMath.PROC_FRONT;   // a crawler lies on its stomach
+        final int seed = level.getRandom().nextInt();
+        final int total = RiseMath.isProcedural(variant) ? ProcPose.plan(variant == RiseMath.PROC_FRONT, 0.0F, seed).total() : RiseMath.total(variant);
         RiseState st = new RiseState();
         st.variant = variant;
+        st.total = total;
+        st.seed = seed;
         st.ox = mob.getX(); st.oy = mob.getY(); st.oz = mob.getZ();
         st.yaw = mob.yBodyRot;
         st.sent = level.getGameTime();
@@ -274,7 +282,7 @@ public final class UndreadEvents {
         mob.getPersistentData().putBoolean(K_RISING, true);
         mob.getNavigation().stop();
         com.example.zombieai.net.ZombieNet.CHANNEL.send(net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> mob),
-                new com.example.zombieai.net.RisePacket(mob.getId(), RiseMath.total(variant), variant));
+                new com.example.zombieai.net.RisePacket(mob.getId(), total, variant, 0.0F, seed));
         return true;
     }
 
@@ -391,10 +399,13 @@ public final class UndreadEvents {
         // ---- the zombie gets up: the corpse is replaced by a real zombie that lies down and rises (client-side animation)
         float yaw = 0.0F;
         int variant = en.getBoolean("lbk") ? RiseMath.BROKEN_BACK : RiseMath.NORMAL;
+        float startRoll = 0.0F;
         if (corpse != null) {
             double gy = groundY(level, corpse);
             yaw = CorpseInfo.restYaw(corpse, corpse.getYRot());
-            boolean down = !fallback && CorpseInfo.faceDown(corpse, BodyHeal.corpseBody(corpse), gy, yaw);
+            float[] lay = fallback ? null : CorpseInfo.lying(corpse, BodyHeal.corpseBody(corpse), gy, yaw);
+            boolean down = lay != null && lay[0] > 0.5F;
+            startRoll = lay != null ? lay[1] : 0.0F;   // lying on its side: it starts turned and rolls flat while it gets up
             variant = RiseMath.variant(en.getBoolean("lbk"), down);
             debug(level, x, y, z, "get-up variation " + (variant + 1) + (en.getBoolean("lbk") ? " (broken legs)" : "") + (down ? " (on its stomach)" : ""));
             // the zombie stands where the corpse is; the client draws it lying with its hips on that very spot
@@ -402,6 +413,11 @@ public final class UndreadEvents {
             en.putDouble("zz", corpse.getZ());
             en.putDouble("y", gy);
             if (bodyTag == null && !fallback && BodyHeal.corpseBody(corpse) != null) bodyTag = BodyHeal.saveBody(BodyHeal.corpseBody(corpse));
+        }
+
+        // A body that gets up without broken legs works out how (ProcPose) from the way it lies, unless that is switched off.
+        if (ZombieAIConfig.PROCEDURAL_GETUP.get() && (variant == RiseMath.NORMAL || variant == RiseMath.STOMACH)) {
+            variant = variant == RiseMath.STOMACH ? RiseMath.PROC_FRONT : RiseMath.PROC_BACK;
         }
 
         // ---- wake up, in separate steps so a problem can be traced to the step that causes it:
@@ -413,6 +429,8 @@ public final class UndreadEvents {
         final double fx = en.getDouble("x"), fy = en.getDouble("y"), fz = en.getDouble("zz");
         final float fyaw = yaw;
         final int fvar = variant;
+        final float froll = startRoll;
+        final int fseed = level.getRandom().nextInt();
         final CompoundTag fbody = bodyTag == null ? null : bodyTag.copy();
         final int ffull = en.getInt("full"), flow = en.getInt("low");
         if (corpse != null) {
@@ -420,7 +438,7 @@ public final class UndreadEvents {
             ZombieAIMod.LOGGER.info("[undread] step 1/3: corpse removed");
         }
         net.minecraft.server.MinecraftServer srv = level.getServer();
-        srv.tell(new net.minecraft.server.TickTask(srv.getTickCount() + 2, () -> spawnRevived(level, srv, zt, fx, fy, fz, fyaw, fbody, ffull, flow, fvar)));
+        srv.tell(new net.minecraft.server.TickTask(srv.getTickCount() + 2, () -> spawnRevived(level, srv, zt, fx, fy, fz, fyaw, fbody, ffull, flow, fvar, froll, fseed)));
     }
 
     /**
@@ -428,14 +446,20 @@ public final class UndreadEvents {
      * the back, 3 broken legs on the stomach). Through the very same code a real Undread zombie rises with.
      */
     public static boolean testGetUp(ServerLevel level, Mob zombie, float yaw, int variant) {
+        return testGetUp(level, zombie, yaw, variant, 0.0F);
+    }
+
+    /** The same with a body that lies turned onto its side by roll degrees (the procedural get-ups, variants 8 / 9, use it). */
+    public static boolean testGetUp(ServerLevel level, Mob zombie, float yaw, int variant, float roll) {
         CompoundTag zt = new CompoundTag();
         if (!zombie.save(zt)) return false;
-        spawnRevived(level, level.getServer(), zt, zombie.getX(), zombie.getY(), zombie.getZ(), yaw, null, 0, -1, variant);
+        spawnRevived(level, level.getServer(), zt, zombie.getX(), zombie.getY(), zombie.getZ(), yaw, null, 0, -1, variant, roll,
+                level.getRandom().nextInt());
         return true;
     }
 
     private static void spawnRevived(ServerLevel level, net.minecraft.server.MinecraftServer srv, CompoundTag zt, double x, double y, double z,
-                                     float yaw, CompoundTag bodyTag, int full, int low, int variant) {
+                                     float yaw, CompoundTag bodyTag, int full, int low, int variant, float startRoll, int seed) {
         Entity ent = EntityType.create(zt, level).orElse(null);
         if (!(ent instanceof Mob mob)) {
             ZombieAIMod.LOGGER.warn("[undread] could not rebuild the zombie from its saved data");
@@ -463,6 +487,8 @@ public final class UndreadEvents {
         if (added) {
             RiseState st = new RiseState();
             st.variant = variant;
+            st.seed = seed;
+            st.total = RiseMath.isProcedural(variant) ? ProcPose.plan(variant == RiseMath.PROC_FRONT, startRoll, seed).total() : RiseMath.total(variant);
             st.ox = x; st.oy = y; st.oz = z;
             st.yaw = mob.getYRot();
             RISING.put(mob, st);
@@ -470,7 +496,7 @@ public final class UndreadEvents {
             srv.tell(new net.minecraft.server.TickTask(srv.getTickCount() + 3, () -> {
                 if (!rm.isAlive()) return;
                 com.example.zombieai.net.ZombieNet.CHANNEL.send(net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> rm),
-                        new com.example.zombieai.net.RisePacket(rm.getId(), RiseMath.total(variant), variant));
+                        new com.example.zombieai.net.RisePacket(rm.getId(), st.total, variant, startRoll, seed));
                 rm.setInvisible(false);
                 st.sent = level.getGameTime();
             }));

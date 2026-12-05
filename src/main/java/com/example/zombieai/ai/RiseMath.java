@@ -5,16 +5,19 @@ public final class RiseMath {
     private RiseMath() {}
 
     public static final int NORMAL = 0, STOMACH = 1, BROKEN_BACK = 2, BROKEN_STOMACH = 3, HEADSHOT_FALL = 4,
-            SIDE_FALL_RIGHT = 5, SIDE_FALL_LEFT = 6, SIDE_FALL_BACK = 7;   // headshot falls by direction: shot from the right / left / behind
-    private static final int[] TOTAL = {148, 190, 200, 230, 136, 136, 136, 136};
+            SIDE_FALL_RIGHT = 5, SIDE_FALL_LEFT = 6, SIDE_FALL_BACK = 7,
+            PROC_BACK = 8, PROC_FRONT = 9;   // worked out for each zombie (ProcPose); their length comes with the packet   // headshot falls by direction: shot from the right / left / behind
+    private static final int[] TOTAL = {148, 190, 200, 230, 136, 136, 136, 136, 220, 220};
 
-    public static int total(int v) { return TOTAL[Math.max(0, Math.min(7, v))]; }
+    public static int total(int v) { return TOTAL[Math.max(0, Math.min(9, v))]; }
 
     /** Broken legs: the animation ends in a crawl and the zombie is held until the crawl takes over. */
     public static boolean broken(int v) { return v == BROKEN_BACK || v == BROKEN_STOMACH; }
 
     /** The headshot falls (they play where the zombie stands, no crawling forward). */
-    public static boolean isFall(int v) { return v >= HEADSHOT_FALL; }
+    public static boolean isFall(int v) { return v >= HEADSHOT_FALL && v <= SIDE_FALL_BACK; }
+
+    public static boolean isProcedural(int v) { return v >= PROC_BACK; }
 
     public static float sm(float u) { u = Math.max(0.0F, Math.min(1.0F, u)); return u * u * (3.0F - 2.0F * u); }
 

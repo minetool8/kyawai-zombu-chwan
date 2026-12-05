@@ -86,7 +86,26 @@ public final class RisePose {
         return Math.max(acosDeg((sy - GROUND) / LEG), lag + sway);
     }
 
+    /**
+     * The pose of a get-up of a body that lay turned onto its side (startRoll degrees, see RisePacket): it starts there and
+     * rolls onto its back / front while the get-up begins, so the first frame matches how the body lay and nothing snaps.
+     * Only the get-ups that start on the back are turned (the stomach ones start face down, which has no side to turn to).
+     */
+    public static Out pose(int variant, float t, float startRoll) {
+        if (RiseMath.isProcedural(variant)) return ProcPose.pose(variant == RiseMath.PROC_FRONT, startRoll, 0, t);
+        Out o = pose(variant, t);
+        if (startRoll != 0.0F && variant < 4) o.roll += startRoll * (1.0F - sm(t / 32.0F));
+        return o;
+    }
+
+    /** The pose of tick t; the procedural get-ups also need the seed of the zombie (every one gets up differently). */
+    public static Out pose(int variant, float t, float startRoll, int seed) {
+        if (RiseMath.isProcedural(variant)) return ProcPose.pose(variant == RiseMath.PROC_FRONT, startRoll, seed, t);
+        return pose(variant, t, startRoll);
+    }
+
     public static Out pose(int variant, float t) {
+        if (RiseMath.isProcedural(variant)) return ProcPose.pose(variant == RiseMath.PROC_FRONT, 0.0F, 0, t);
         Out o;
         switch (variant) {
             case 1: o = stomach(t); break;
