@@ -242,7 +242,8 @@ public final class ZombieAICommand {
                 float base = fr ? -90.0F : 90.0F;
                 limbs = new float[]{base + (rr.nextFloat() - 0.5F) * 24.0F, base + (rr.nextFloat() - 0.5F) * 90.0F,
                         -120.0F + rr.nextFloat() * 280.0F, -120.0F + rr.nextFloat() * 280.0F, (rr.nextFloat() - 0.5F) * 160.0F, (rr.nextFloat() - 0.5F) * 160.0F,
-                        base + (rr.nextFloat() - 0.5F) * 120.0F, base + (rr.nextFloat() - 0.5F) * 120.0F, (rr.nextFloat() - 0.5F) * 70.0F, (rr.nextFloat() - 0.5F) * 70.0F};
+                        base + (rr.nextFloat() - 0.5F) * 120.0F, base + (rr.nextFloat() - 0.5F) * 120.0F, (rr.nextFloat() - 0.5F) * 70.0F, (rr.nextFloat() - 0.5F) * 70.0F,
+                        (rr.nextFloat() - 0.5F) * 80.0F, (rr.nextFloat() - 0.5F) * 50.0F};   // + head turned / tilted on the neck
             }
             if (!UndreadEvents.testGetUp(level, z, yaw, fr ? com.example.zombieai.ai.RiseMath.PROC_FRONT : com.example.zombieai.ai.RiseMath.PROC_BACK, roll, limbs)) {
                 src.sendFailure(Component.literal("Could not start the get-up."));

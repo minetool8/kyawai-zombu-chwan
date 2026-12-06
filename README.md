@@ -198,3 +198,13 @@ Settings persist in `config/zombieai-common.toml`.
   hitbox is against the wall, turns it sideways (up to `wallSqueezeMaxTurnDegrees`, 68 like Touch'n Motion).
 - It transforms the whole model (render PoseStack), so Fresh Animations / EMF keep animating the limbs untouched.
   Touch'n Motion's own jar is not modified and is not needed for this.
+
+## Getting up from the real ragdoll pose (get-up rework)
+- The zombie is put where the ragdoll's HIPS are (not where the corpse entity is), turned the way the body points, and starts from
+  the exact torso / head (pitch, turn, tilt) / arm / leg angles the ragdoll had. The corpse is removed in the same tick the zombie
+  becomes visible (no empty gap). If the live ragdoll is gone, the synced pose is read instead; the log line
+  `[undread] ragdoll read from ...` says which source was used (and `ragdoll pose not available` means a tidy fallback start).
+- Broken-leg and non-procedural get-ups no longer start from a prepared pose: every limb leaves the ragdoll pose at its own moment.
+- Procedural get-up: limbs are sprung bodies (gradual acceleration, lag, slight overshoot), efforts vary and pause, slips jerk the
+  body, the body finds its balance after standing, and the last 10 ticks fade into the live idle pose. Crawler / headshot-fall
+  get-ups fade in from the live pose. Vanilla humanoid models have no elbows or knees, so limbs bend only at shoulder / hip.

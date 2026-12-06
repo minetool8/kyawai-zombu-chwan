@@ -303,7 +303,7 @@ public final class UndreadEvents {
         mob.getPersistentData().putBoolean(K_RISING, true);
         mob.getNavigation().stop();
         com.example.zombieai.net.ZombieNet.CHANNEL.send(net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> mob),
-                new com.example.zombieai.net.RisePacket(mob.getId(), total, variant, 0.0F, seed));
+                new com.example.zombieai.net.RisePacket(mob.getId(), total, variant, 0.0F, seed, null, true));   // from its live crawl pose
         return true;
     }
 
@@ -422,10 +422,15 @@ public final class UndreadEvents {
         int variant = en.getBoolean("lbk") ? RiseMath.BROKEN_BACK : RiseMath.NORMAL;
         float startRoll = 0.0F;
         float[] startLimbs = null;
+        net.minecraft.world.phys.Vec3 startHip = null;
         if (corpse != null) {
             double gy = groundY(level, corpse);
             yaw = CorpseInfo.restYaw(corpse, corpse.getYRot());
             CorpseInfo.Lying lay = fallback ? null : CorpseInfo.measure(corpse, BodyHeal.corpseBody(corpse), gy, yaw);
+            if (lay != null && lay.hip != null) {
+                startHip = lay.hip;                                          // the zombie is put where the ragdoll's hips are
+                gy = groundYAt(level, lay.hip.x, lay.hip.y, lay.hip.z);      // and on the floor under them
+            }
             boolean down = lay != null && lay.down;
             startRoll = lay != null ? lay.roll : 0.0F;   // lying on its side: it starts turned and rolls flat while it gets up
             if (lay != null) {
@@ -460,12 +465,12 @@ public final class UndreadEvents {
         final float[] flimbs = ProcPose.quantize(startLimbs);
         final CompoundTag fbody = bodyTag == null ? null : bodyTag.copy();
         final int ffull = en.getInt("full"), flow = en.getInt("low");
-        if (corpse != null) {
-            corpse.discard();
-            ZombieAIMod.LOGGER.info("[undread] step 1/3: corpse removed");
-        }
-        net.minecraft.server.MinecraftServer srv = level.getServer();
-        srv.tell(new net.minecraft.server.TickTask(srv.getTickCount() + 2, () -> spawnRevived(level, srv, zt, fx, fy, fz, fyaw, fbody, ffull, flow, fvar, froll, fseed, flimbs)));
+        // The corpse stays (as the ragdoll lay, motionless) until the clients have been told to draw the zombie; it is removed in
+        // the very tick the zombie becomes visible, so there is no empty moment and no moment with two bodies in between.
+        final net.minecraft.server.MinecraftServer srv = level.getServer();
+        final Entity fcorpse = corpse;
+        final net.minecraft.world.phys.Vec3 fhip = startHip;
+        spawnRevived(level, srv, zt, fx, fy, fz, fyaw, fbody, ffull, flow, fvar, froll, fseed, flimbs, fhip, fcorpse);
     }
 
     /**
@@ -486,12 +491,13 @@ public final class UndreadEvents {
         CompoundTag zt = new CompoundTag();
         if (!zombie.save(zt)) return false;
         spawnRevived(level, level.getServer(), zt, zombie.getX(), zombie.getY(), zombie.getZ(), yaw, null, 0, -1, variant,
-                Math.round(Math.max(-90.0F, Math.min(90.0F, roll))), level.getRandom().nextInt(), ProcPose.quantize(limbs));
+                Math.round(Math.max(-90.0F, Math.min(90.0F, roll))), level.getRandom().nextInt(), ProcPose.quantize(limbs), null, null);
         return true;
     }
 
     private static void spawnRevived(ServerLevel level, net.minecraft.server.MinecraftServer srv, CompoundTag zt, double x, double y, double z,
-                                     float yaw, CompoundTag bodyTag, int full, int low, int variant, float startRoll, int seed, float[] limbs) {
+                                     float yaw, CompoundTag bodyTag, int full, int low, int variant, float startRoll, int seed, float[] limbs,
+                                     net.minecraft.world.phys.Vec3 hip, Entity corpse) {
         Entity ent = EntityType.create(zt, level).orElse(null);
         if (!(ent instanceof Mob mob)) {
             ZombieAIMod.LOGGER.warn("[undread] could not rebuild the zombie from its saved data");
@@ -505,6 +511,16 @@ public final class UndreadEvents {
         mob.moveTo(x, y, z, yaw != 0.0F ? yaw : mob.getYRot(), 0.0F);
         mob.setYHeadRot(mob.getYRot());
         mob.yBodyRot = mob.getYRot();
+        if (hip != null) {
+            // frame 0 of the get-up is the ragdoll as it lay: put the zombie so that its hips are exactly where the ragdoll's hips are
+            RisePose.Out f0 = RisePose.pose(variant, 0.0F, startRoll, seed, limbs);
+            double sg = BodyBox.scaleOf(mob), rad = Math.toRadians(mob.getYRot());
+            double rx = -Math.cos(rad), rz = -Math.sin(rad), fx = -Math.sin(rad), fz = Math.cos(rad);
+            double px = RisePose.rollX(0.0F, f0.hipY, f0.roll), pz = f0.hipZ;
+            double nx = hip.x - sg * (px * rx - pz * fx), nz = hip.z - sg * (px * rz - pz * fz);
+            if (Math.hypot(nx - x, nz - z) < 3.0) mob.moveTo(nx, y, nz, mob.getYRot(), 0.0F);
+            else ZombieAIMod.LOGGER.warn("[undread] hips {} blocks from the corpse: position not corrected", String.format("%.1f", Math.hypot(nx - x, nz - z)));
+        }
         mob.setHealth(mob.getMaxHealth());
         CompoundTag fd = mob.getPersistentData();
         if (low >= 0) {
@@ -532,6 +548,7 @@ public final class UndreadEvents {
                 com.example.zombieai.net.ZombieNet.CHANNEL.send(net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> rm),
                         new com.example.zombieai.net.RisePacket(rm.getId(), st.total, variant, startRoll, seed, limbs));
                 rm.setInvisible(false);
+                if (corpse != null) corpse.discard();   // the swap: the zombie is drawn in the pose the corpse had, in this very tick
                 st.sent = level.getGameTime();
             }));
         }
@@ -555,16 +572,21 @@ public final class UndreadEvents {
 
     /** Top of the floor under the corpse. */
     private static double groundY(ServerLevel level, Entity corpse) {
-        net.minecraft.core.BlockPos p = corpse.blockPosition();
+        return groundYAt(level, corpse.getX(), corpse.getY(), corpse.getZ());
+    }
+
+    /** Top of the floor under a point of the lying body. */
+    private static double groundYAt(ServerLevel level, double x, double y, double z) {
+        net.minecraft.core.BlockPos p = net.minecraft.core.BlockPos.containing(x, y, z);
         for (int i = 0; i < 4; i++) {
             net.minecraft.core.BlockPos b = p.below(i);
             net.minecraft.world.phys.shapes.VoxelShape s = level.getBlockState(b).getCollisionShape(level, b);
             if (s.isEmpty()) continue;
             double top = b.getY() + s.max(net.minecraft.core.Direction.Axis.Y);
-            if (top > corpse.getY() + 0.35) continue;   // a surface above the corpse is not the ground it lies on
+            if (top > y + 0.35) continue;   // a surface above the body is not the ground it lies on
             return top;
         }
-        return corpse.getY() - 0.3;
+        return y - 0.3;
     }
 
     /** The zombies that are lying dead and will get up, per dimension (saved with the world). */

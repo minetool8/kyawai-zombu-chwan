@@ -119,7 +119,7 @@ public final class HeadStagger {
 
         if (fall) {
             ZombieNet.CHANNEL.send(net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> mob),
-                    new RisePacket(mob.getId(), RiseMath.total(st.variant), st.variant));
+                    new RisePacket(mob.getId(), RiseMath.total(st.variant), st.variant, 0.0F, 0, null, true));
         } else {
             ZombieNet.sendToTracking(mob, new HitReactPacket(mob.getId(), HitReactPacket.KIND_STAGGER,
                     (float) Math.max(-1.0, Math.min(1.0, hit.dR())), (float) hit.dF(), (float) dir.ordinal()));   // twistBack = which variation

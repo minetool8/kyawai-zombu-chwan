@@ -197,6 +197,11 @@ public final class RiseRender {
         curW = 1.0F;
         if (tm != null) {
             o = RisePose.pose(tm.variant, tm.t, tm.roll, tm.seed, tm.limbs);
+            // A get-up that starts from the zombie's own live body (crawler, headshot fall) fades in from the pose the model is
+            // drawn in; every get-up gives the body back to the live pose over its last ticks (it has found its balance by then).
+            // A get-up that starts from a corpse never fades in: it starts from the ragdoll's own pose.
+            if (tm.live) curW = Math.min(curW, RisePose.sm(tm.t / 7.0F));
+            if (!tm.hold && tm.total > 0) curW = Math.min(curW, 1.0F - RisePose.sm((tm.t - (tm.total - 10.0F)) / 10.0F));
             // the crawling get-ups really move forward; the headshot fall is drawn where the zombie is (it was pushed back by the hit)
             dz = RiseMath.isFall(tm.variant) ? 0.0F : tm.moved;
         } else {

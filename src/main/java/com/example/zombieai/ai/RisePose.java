@@ -98,10 +98,71 @@ public final class RisePose {
         return o;
     }
 
-    /** The same with the limbs as the ragdoll left them (the procedural get-ups start from them). */
+    /**
+     * The same with the limbs as the ragdoll left them. The procedural get-ups work from them for their whole length; the prepared
+     * ones (broken legs, and the plain ones when the procedural get-up is off) start from them and hand over to their key frames
+     * limb by limb (see {@link #fromRagdoll}), so none of them ever starts from a pose of its own.
+     */
     public static Out pose(int variant, float t, float startRoll, int seed, float[] limbs) {
         if (RiseMath.isProcedural(variant)) return ProcPose.pose(variant == RiseMath.PROC_FRONT, startRoll, seed, t, limbs);
-        return pose(variant, t, startRoll);
+        Out o = pose(variant, t, startRoll);
+        if (limbs != null && limbs.length >= 10 && variant < RiseMath.HEADSHOT_FALL && t < SETTLE_END) return fromRagdoll(o, t, limbs, seed);
+        return o;
+    }
+
+    /** Last tick at which a prepared get-up is still on its way from the ragdoll pose to its key frames. */
+    private static final float SETTLE_END = 70.0F;
+
+    /** 0..1, stable per (seed, k): every zombie sorts its limbs out in its own order. */
+    private static float jit(int seed, int k) {
+        int h = seed * 0x9E3779B1 + k * 0x85EBCA6B;
+        h ^= h >>> 15; h *= 0x2C1B3C6D; h ^= h >>> 12;
+        return (h & 0xFFFF) / 65535.0F;
+    }
+
+    private static float lerpAng(float w, float a, float b) {
+        float d = (b - a) % 360.0F;
+        if (d > 180.0F) d -= 360.0F; else if (d < -180.0F) d += 360.0F;
+        return a + w * d;
+    }
+
+    /**
+     * The pose of a prepared get-up while the limbs are still where the ragdoll left them: every part starts from its real
+     * position and moves over to the key frames at its own moment (arms first, the head last, never all together).
+     */
+    private static Out fromRagdoll(Out o, float t, float[] limbs, int seed) {
+        Out s = new Out();
+        s.torso = limbs[0]; s.head = limbs[1];
+        s.arm[0] = limbs[2]; s.arm[1] = limbs[3]; s.armSplay[0] = limbs[4]; s.armSplay[1] = limbs[5];
+        s.leg[0] = limbs[6]; s.leg[1] = limbs[7]; s.legSplay[0] = limbs[8]; s.legSplay[1] = limbs[9];
+        if (limbs.length >= 12) { s.headYaw = limbs[10]; s.headRoll = limbs[11]; }
+        float floor = -Math.min(0.0F, TORSO * Mth.cos(rad(s.torso))) + 0.125F * Math.abs(Mth.sin(rad(s.torso)));
+        s.hipY = Math.max(Math.max(hipFromLeg(s.leg[0]), hipFromLeg(s.leg[1])), floor);
+        s.hipZ = 0.0F;
+
+        float wT = sm((t - (3.0F + 8.0F * jit(seed, 0))) / 30.0F);
+        float wH = sm((t - (10.0F + 10.0F * jit(seed, 1))) / 28.0F);
+        float[] wA = {sm((t - (2.0F + 12.0F * jit(seed, 2))) / 26.0F), sm((t - (2.0F + 12.0F * jit(seed, 3))) / 26.0F)};
+        float[] wL = {sm((t - (6.0F + 10.0F * jit(seed, 4))) / 32.0F), sm((t - (6.0F + 10.0F * jit(seed, 5))) / 32.0F)};
+        float wHip = 0.5F * (wT + 0.5F * (wL[0] + wL[1]));
+
+        Out r = new Out();
+        r.roll = o.roll;
+        r.hipY = Mth.lerp(wHip, s.hipY, o.hipY);
+        r.hipZ = Mth.lerp(wHip, s.hipZ, o.hipZ);
+        r.torso = Mth.lerp(wT, s.torso, o.torso);
+        r.head = Mth.lerp(wH, s.head, o.head);
+        r.headYaw = Mth.lerp(wH, s.headYaw, o.headYaw);
+        r.headRoll = Mth.lerp(wH, s.headRoll, o.headRoll);
+        chain(r);
+        for (int i = 0; i < 2; i++) {
+            r.arm[i] = Mth.lerp(wA[i], s.arm[i], o.arm[i]);
+            r.armSplay[i] = lerpAng(wA[i], s.armSplay[i], o.armSplay[i]);
+            r.armRoll[i] = o.armRoll[i] * wA[i];
+            r.leg[i] = Mth.lerp(wL[i], s.leg[i], o.leg[i]);
+            r.legSplay[i] = lerpAng(wL[i], s.legSplay[i], o.legSplay[i]);
+        }
+        return r;
     }
 
     /** The pose of tick t; the procedural get-ups also need the seed of the zombie (every one gets up differently). */
@@ -139,15 +200,23 @@ public final class RisePose {
      */
     private static void life(Out o, int v, float t) {
         float total = RiseMath.total(v);
-        float a = sm(t / 16.0F) * (RiseMath.broken(v) ? 1.0F : 1.0F - sm((t - (total - 24.0F)) / 24.0F));
+        float tail = RiseMath.broken(v) ? 1.0F : 1.0F - sm((t - (total - 24.0F)) / 24.0F);
         for (int i = 0; i < 2; i++) {
             float sg = i == 0 ? 1.0F : -1.0F;
-            o.armRoll[i] = sg * (4.0F * Mth.sin(0.21F * t + i * 2.4F) + 11.0F * pulse(t, 47.0F + 13.0F * i, 10.0F, 21.0F * i)) * a;
-            o.armSplay[i] += sg * (5.0F * Mth.sin(0.17F * t + i * 1.3F) + 7.0F * pulse(t, 53.0F + 9.0F * i, 9.0F, 11.0F * i)) * a;
-            o.legSplay[i] += sg * (2.5F * Mth.sin(0.15F * t + 1.9F * i) + 5.0F * pulse(t, 71.0F + 7.0F * i, 10.0F, 17.0F * i)) * a;
+            float a = sm((t - 5.0F * i) / 16.0F) * tail;   // the limbs do not wake up together
+            // two unrelated slow waves per limb instead of one: the loose limbs never repeat themselves
+            float wa = 0.65F * Mth.sin(0.21F * t + i * 2.4F) + 0.35F * Mth.sin(0.37F * t + i * 0.9F + 1.3F);
+            float wb = 0.65F * Mth.sin(0.17F * t + i * 1.3F) + 0.35F * Mth.sin(0.29F * t + i * 2.2F + 0.4F);
+            float wl = 0.65F * Mth.sin(0.15F * t + 1.9F * i) + 0.35F * Mth.sin(0.26F * t + 2.7F * i + 0.8F);
+            o.armRoll[i] = sg * (4.0F * wa + 11.0F * pulse(t, 47.0F + 13.0F * i, 10.0F, 21.0F * i)) * a;
+            o.armSplay[i] += sg * (5.0F * wb + 7.0F * pulse(t, 53.0F + 9.0F * i, 9.0F, 11.0F * i)) * a;
+            o.legSplay[i] += sg * (2.5F * wl + 5.0F * pulse(t, 71.0F + 7.0F * i, 10.0F, 17.0F * i)) * a;
+            // the arms and legs swing a little in the direction they hang, and a little later than the body: they have mass
+            if (!RiseMath.broken(v)) o.arm[i] += 2.0F * Mth.sin(0.31F * t + 1.1F * i) * a * (1.0F - sm((t - 112.0F) / 20.0F));
         }
-        o.headYaw += (10.0F * pulse(t, 61.0F, 10.0F, 7.0F) + 3.0F * Mth.sin(0.13F * t)) * a;
-        o.headRoll += (5.0F * pulse(t, 53.0F, 8.0F, 19.0F) + 4.0F * Mth.sin(0.19F * t + 0.8F)) * a;
+        float ah = sm((t - 10.0F) / 16.0F) * tail;
+        o.headYaw += (10.0F * pulse(t, 61.0F, 10.0F, 7.0F) + 2.0F * Mth.sin(0.13F * t) + 1.5F * Mth.sin(0.31F * t + 0.6F)) * ah;
+        o.headRoll += (5.0F * pulse(t, 53.0F, 8.0F, 19.0F) + 3.0F * Mth.sin(0.19F * t + 0.8F) + 1.5F * Mth.sin(0.41F * t)) * ah;
     }
 
     // ------------------------------------------------------------------------------------------ variation 1 (unchanged)

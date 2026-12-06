@@ -18,6 +18,8 @@ public class RisePacket {
     public final int seed;
     /** Where the limbs were when the corpse fell (the procedural get-up starts from them), or null. */
     public final float[] limbs;
+    /** True when the get-up starts from the zombie's own live body (a crawler, a headshot fall): the first ticks fade in from the pose it is drawn in. */
+    public final boolean live;
 
     public RisePacket(int entityId, int ticks, int variant) {
         this(entityId, ticks, variant, 0.0F);
@@ -32,6 +34,11 @@ public class RisePacket {
     }
 
     public RisePacket(int entityId, int ticks, int variant, float roll, int seed, float[] limbs) {
+        this(entityId, ticks, variant, roll, seed, limbs, false);
+    }
+
+    public RisePacket(int entityId, int ticks, int variant, float roll, int seed, float[] limbs, boolean live) {
+        this.live = live;
         this.limbs = limbs;
         this.seed = seed;
         this.entityId = entityId;
@@ -46,21 +53,22 @@ public class RisePacket {
         buf.writeByte(p.variant);
         buf.writeByte(Math.max(-90, Math.min(90, Math.round(p.roll))));
         buf.writeInt(p.seed);
-        buf.writeBoolean(p.limbs != null);
-        if (p.limbs != null) {
-            for (int i = 0; i < 10; i++) buf.writeByte(Math.max(-127, Math.min(127, Math.round(p.limbs[i] / 2.0F))));   // 2 degree steps
-        }
+        int n = p.limbs == null ? 0 : p.limbs.length;
+        buf.writeByte(n);
+        for (int i = 0; i < n; i++) buf.writeByte(Math.max(-127, Math.min(127, Math.round(p.limbs[i] / 2.0F))));   // 2 degree steps
+        buf.writeBoolean(p.live);
     }
 
     public static RisePacket decode(FriendlyByteBuf buf) {
         int id = buf.readVarInt(), ticks = buf.readVarInt();
         int variant = buf.readByte(), roll = buf.readByte(), seed = buf.readInt();
+        int n = buf.readByte();
         float[] limbs = null;
-        if (buf.readBoolean()) {
-            limbs = new float[10];
-            for (int i = 0; i < 10; i++) limbs[i] = buf.readByte() * 2.0F;
+        if (n > 0) {
+            limbs = new float[n];
+            for (int i = 0; i < n; i++) limbs[i] = buf.readByte() * 2.0F;
         }
-        return new RisePacket(id, ticks, variant, roll, seed, limbs);
+        return new RisePacket(id, ticks, variant, roll, seed, limbs, buf.readBoolean());
     }
 
     public static void handle(RisePacket p, Supplier<NetworkEvent.Context> ctx) {

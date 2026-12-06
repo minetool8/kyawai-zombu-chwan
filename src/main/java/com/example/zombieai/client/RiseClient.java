@@ -19,7 +19,7 @@ import java.util.Map;
 public final class RiseClient {
     private RiseClient() {}
 
-    private static final class Rise { long start; int total, variant, seed; double x, z; float roll; float[] limbs; }
+    private static final class Rise { long start; int total, variant, seed; double x, z; float roll; float[] limbs; boolean live; }
     private static final Map<Integer, Rise> MAP = new HashMap<>();
 
     public static void accept(RisePacket p) {
@@ -31,6 +31,7 @@ public final class RiseClient {
         r.total = RiseMath.isProcedural(r.variant) ? Math.max(20, p.ticks) : RiseMath.total(r.variant);
         r.seed = p.seed;
         r.limbs = p.limbs;
+        r.live = p.live;
         r.roll = p.roll;
         var e = mc.level.getEntity(p.entityId);
         if (e != null) { r.x = e.getX(); r.z = e.getZ(); }
@@ -50,6 +51,9 @@ public final class RiseClient {
         public float[] limbs; // where the limbs were when it fell (procedural get-up)
         public int seed;      // of the procedural get-up
         public float roll;    // degrees the body started turned onto its side
+        public boolean live;  // starts from the zombie's own live body: fade in from the pose it is drawn in
+        public int total;     // ticks in all
+        public boolean hold;  // the last pose is held (broken legs), no fade out
         public float moved;   // blocks the entity has really moved since the start (it crawls forward on the server)
     }
 
@@ -70,6 +74,9 @@ public final class RiseClient {
         o.roll = r.roll;
         o.seed = r.seed;
         o.limbs = r.limbs;
+        o.live = r.live;
+        o.total = r.total;
+        o.hold = RiseMath.broken(r.variant);
         o.moved = (float) Math.hypot(e.getX() - r.x, e.getZ() - r.z);
         return o;
     }
