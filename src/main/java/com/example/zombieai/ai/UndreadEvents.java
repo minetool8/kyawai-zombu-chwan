@@ -455,9 +455,9 @@ public final class UndreadEvents {
         final double fx = en.getDouble("x"), fy = en.getDouble("y"), fz = en.getDouble("zz");
         final float fyaw = yaw;
         final int fvar = variant;
-        final float froll = startRoll;
+        final float froll = Math.round(Math.max(-90.0F, Math.min(90.0F, startRoll)));   // as it travels in the packet
         final int fseed = level.getRandom().nextInt();
-        final float[] flimbs = startLimbs;
+        final float[] flimbs = ProcPose.quantize(startLimbs);
         final CompoundTag fbody = bodyTag == null ? null : bodyTag.copy();
         final int ffull = en.getInt("full"), flow = en.getInt("low");
         if (corpse != null) {
@@ -485,8 +485,8 @@ public final class UndreadEvents {
     public static boolean testGetUp(ServerLevel level, Mob zombie, float yaw, int variant, float roll, float[] limbs) {
         CompoundTag zt = new CompoundTag();
         if (!zombie.save(zt)) return false;
-        spawnRevived(level, level.getServer(), zt, zombie.getX(), zombie.getY(), zombie.getZ(), yaw, null, 0, -1, variant, roll,
-                level.getRandom().nextInt(), limbs);
+        spawnRevived(level, level.getServer(), zt, zombie.getX(), zombie.getY(), zombie.getZ(), yaw, null, 0, -1, variant,
+                Math.round(Math.max(-90.0F, Math.min(90.0F, roll))), level.getRandom().nextInt(), ProcPose.quantize(limbs));
         return true;
     }
 

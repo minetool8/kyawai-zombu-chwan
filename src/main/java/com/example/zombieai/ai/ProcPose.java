@@ -44,6 +44,14 @@ public final class ProcPose {
     /** The whole get-up of a zombie: front = it lies on its stomach, roll = degrees it lies turned onto its side. */
     public static Plan plan(boolean front, float roll, int seed) { return plan(front, roll, seed, null); }
 
+    /** The limb angles as they travel in the packet (2 degree steps): server and client must work from the same numbers. */
+    public static float[] quantize(float[] limbs) {
+        if (limbs == null || limbs.length < 10) return null;
+        float[] q = new float[10];
+        for (int i = 0; i < 10; i++) q[i] = Math.max(-254.0F, Math.min(254.0F, Math.round(limbs[i] / 2.0F) * 2.0F));
+        return q;
+    }
+
     /** limbs = where the torso, head, arms and legs were when the body fell (see CorpseInfo.Lying), or null for a tidy start. */
     public static synchronized Plan plan(boolean front, float roll, int seed, float[] limbs) {
         float r = Mth.clamp(roll, -90.0F, 90.0F);
@@ -95,6 +103,14 @@ public final class ProcPose {
     private static float c01(float u) { return Mth.clamp(u, 0.0F, 1.0F); }
     private static float approach(float cur, float target, float maxStep) { return cur + Mth.clamp(target - cur, -maxStep, maxStep); }
 
+    /** The shortest way round from a to b, in degrees (-180..180). */
+    private static float angDiff(float a, float b) { float d = (b - a) % 360.0F; if (d > 180.0F) d -= 360.0F; if (d < -180.0F) d += 360.0F; return d; }
+
+    /** Moves an angle toward a target along the shortest way round (an arm sweeping over the floor turns about the shoulder, it does not go through the floor). */
+    private static float approachAngle(float cur, float target, float maxStep) { return cur + Mth.clamp(angDiff(cur, target), -maxStep, maxStep); }
+
+    private static float lerpAngle(float w, float a, float b) { return a + w * angDiff(a, b); }
+
     /** Angle of an arm hanging from (sy, sz) that points at (ey, ez); 0 = hanging down, positive = swung forward. */
     private static float reach(float sy, float sz, float ey, float ez) {
         return (float) Math.toDegrees(Math.atan2(-(ez - sz), -(ey - sy)));
@@ -106,12 +122,12 @@ public final class ProcPose {
     }
 
     /** The highest the shoulders can be with the hands on the floor: the arm is 0.75 long, the hand is on the floor at 0.06. */
-    private static final float SHOULDER_REACH = ARM + 0.06F - 0.03F;
+    private static final float SHOULDER_REACH = ARM + 0.13F - 0.04F;
 
     private static Plan simulate(boolean front, float roll0, int seed, float[] limbs) {
         Random rng = new Random(seed * 0x9E3779B97F4A7C15L ^ (front ? 0x51ED27L : 0x2B7A3L));
         final float tempo = 0.85F + rng.nextFloat() * 0.35F;                 // how strong this zombie is
-        final int delay = 8 + rng.nextInt(26);                                // it lies stunned for a moment first
+        final int delay = 6 + rng.nextInt(18);                                // it lies stunned for a moment first
         final float cobra = 14.0F + rng.nextFloat() * 16.0F;                  // how upright the torso gets on straight arms, hips on the floor
         final float fold = -(122.0F + rng.nextFloat() * 28.0F);               // how far it folds over its legs with the hips up
         final float zfEnd = 0.02F + rng.nextFloat() * 0.22F;                  // how close the feet come to the hands
@@ -133,6 +149,13 @@ public final class ProcPose {
         float[] lsF = {has ? limbs[8] : 7.0F, has ? limbs[9] : -7.0F};
         float alF = (alL[0] + alL[1]) * 0.5F;
         float err = 0.0F;
+        // What is drawn is a state of its own that follows the target at a limited speed (the first frame is the ragdoll as it is).
+        float[] armD = {armF[0], armF[1]}, rollF = {0.0F, 0.0F};
+        float headD = headF;
+        // The limbs do not all start to move at once: each one begins after a moment of its own, and moves at an uneven pace.
+        final int[] armDelay = {rng.nextInt(15), rng.nextInt(15)};
+        final int[] legDelay = {rng.nextInt(9), rng.nextInt(9)};
+        final int headDelay = rng.nextInt(10);
         float s = 0.0F, slip = 0.0F, margin = 1.0F, wF = 1.0F;
         boolean handsOn = true;
         int hold = 0;
@@ -140,6 +163,9 @@ public final class ProcPose {
         ArrayList<RisePose.Out> frames = new ArrayList<>();
 
         for (int t = 0; t < MAX_STEPS; t++) {
+            final boolean first = has && t == 0;                                // frame 0 is the ragdoll exactly as it lay
+            final float ramp = sm(t / 24.0F);                                   // small movements fade in, none starts with a jump
+
             // 1. roll flat from the side, after the first moment of lying still
             boolean rolling = Math.abs(phi) > 3.0F;
             if (t >= delay / 2 && Math.abs(phi) > 0.01F) {
@@ -154,13 +180,15 @@ public final class ProcPose {
             float a, b, f, d, thP, alP, zf;
             boolean handsBehind;
             if (front) {
-                // the way it is done on the video: it pushes the upper body up on straight arms with the hips still on the floor,
-                // then swings the legs in (the feet drag along the floor) so that the hips rise, and stands
-                a = sm(s / 0.30F); b = sm((s - 0.28F) / 0.42F); f = 0.0F; d = sm((s - 0.72F) / 0.28F);
-                thP = (-90.0F + (90.0F - cobra) * a + (cobra - 6.0F) * b) * (1.0F - d);
-                alP = (-90.0F + 68.0F * b) * (1.0F - d);
+                // the way it is done on the video: it pushes the upper body up on straight arms with the hips still on the floor
+                // (the cobra), then swings the straight legs in under it, the feet dragging along the floor, so that the hips rise
+                // while the hands stay on the floor and carry the weight (the torso folds down over the legs by itself), and
+                // finally it unrolls the spine and stands.
+                a = sm(s / 0.26F); b = sm((s - 0.22F) / 0.42F); f = 0.0F; d = sm((s - 0.72F) / 0.28F);
+                thP = (-90.0F + (90.0F - cobra) * a + (fold + cobra) * b) * (1.0F - d);
+                alP = (-90.0F + 78.0F * b) * (1.0F - d);
                 zf = (0.75F + (zfEnd - 0.75F) * b) * (1.0F - d);
-                handsBehind = true;                                              // the hands are on the floor beside the ribs, behind the shoulders
+                handsBehind = s < 0.34F;                                         // on the cobra the hands are beside the ribs, behind the shoulders
             } else {
                 a = sm(s / 0.28F); f = sm((s - 0.28F) / 0.18F); b = sm((s - 0.42F) / 0.34F); d = sm((s - 0.78F) / 0.22F);
                 thP = (90.0F - 78.0F * a - 82.0F * f + (fold + 70.0F) * b) * (1.0F - d);
@@ -170,12 +198,13 @@ public final class ProcPose {
             }
             thP += lean * Mth.sin(Mth.PI * c01((s - 0.3F) / 0.5F)) * 0.5F * (1.0F - d);
 
-            float wS = 1.0F - sm((s - (front ? 0.66F : 0.74F)) / 0.14F);
+            float wS = 1.0F - sm((s - (front ? 0.68F : 0.74F)) / 0.14F);
 
             // 3. legs: the feet are planted at zf, the hips follow from them
             err = 0.0F;
             for (int i = 0; i < 2; i++) {
-                alL[i] = approach(alL[i], alP, 4.5F);                           // each leg is brought to where it can push, at its own pace
+                float pace = 0.7F + 0.3F * Mth.sin(0.4F * t + i * 1.9F + phase);
+                if (!first && t >= legDelay[i]) alL[i] = approach(alL[i], alP, 3.8F * pace);   // each leg is brought to where it can push, at its own pace
                 err = Math.max(err, Math.abs(alL[i] - alP));
             }
             alF = (alL[0] + alL[1]) * 0.5F;
@@ -190,7 +219,6 @@ public final class ProcPose {
             //    reach of the arms, so a high hip folds the torso down over the legs by itself.
             float cand = approach(thF, thP, 3.2F);
             // From the stomach the hands leave the floor as soon as the shoulders are higher than the arms can reach, for good.
-            if (front && handsOn && hy + SHOULDER * cosD(cand) > SHOULDER_REACH + 0.03F) handsOn = false;
             wF = approach(wF, handsOn ? wS : 0.0F, 0.1F);
             float w = wF;
             float best = Float.NaN, bestAny = Float.NaN;
@@ -203,7 +231,7 @@ public final class ProcPose {
                 if (dd < bestD) { bestD = dd; best = th; }
             }
             float lim = !Float.isNaN(best) ? best : (!Float.isNaN(bestAny) ? bestAny : th0);
-            thF = approach(thF, lim, 3.5F);
+            if (!first) thF = approach(thF, lim, 3.5F);
             err = Math.max(err, Math.abs(thF - thP) * 0.5F);
             hy = Math.max(hy, torsoFloor(thF));
 
@@ -214,49 +242,62 @@ public final class ProcPose {
             RisePose.chain(o);
             hist[t] = thF;
 
-            // 5. arms: planted hands reach down to the floor (their length decides where they land), free arms swing
+            // 5. arms: planted hands reach down to the floor (their length decides where they land), free arms swing.
+            //    Every arm is moved from where it lay to where it can push, at its own pace, across the floor; nothing is set directly.
             float szAvg = (o.shoulderZ[0] + o.shoulderZ[1]) * 0.5F;
             float handZ = szAvg;
             for (int i = 0; i < 2; i++) {
                 float side = i == 0 ? 1.0F : -1.0F;
-                float down = c01Signed((o.shoulderY[i] - 0.06F) / ARM);
+                float pace = 0.7F + 0.3F * Mth.sin(0.45F * t + i * 2.3F + phase);
+                float down = c01Signed((o.shoulderY[i] - 0.13F) / ARM);   // the hand rests on the floor: its centre 0.13 up (the arm is 0.25 thick)
                 float mag = (float) Math.toDegrees(Math.acos(down));
-                float planted = (handsBehind ? -1.0F : 1.0F) * mag;
-                float free = 80.0F + 7.0F * sway * Mth.sin(0.33F * t + i * 2.1F + phase) * (1.0F - d);
+                float planted = mag;                                          // the swing is always 0..180; behind the shoulders = turned half a circle
+                float free = 80.0F + 7.0F * sway * Mth.sin(0.33F * t + i * 2.1F + phase) * (1.0F - d) * ramp;
                 float target = Mth.lerp(w, free, planted);
-                if (t == 0 && !has) armF[i] = target;
-                armF[i] = approach(armF[i], target, 6.0F);                      // it moves each arm from where it fell to where it can push
+                float off = (5.0F + 4.0F * Mth.sin(0.2F * t + phase + i)) * (1.0F - d);   // a few degrees OUT from the body, never in
+                float spFree = -side * off;                                  // an arm that points forward turns outward with a negative splay for the right one
+                float spT = lerpAngle(w, spFree, handsBehind ? 180.0F + side * off : spFree);   // pointing backward the sign is the other way round
+                if (t == 0 && !has) { armF[i] = target; spF[i] = spT; armD[i] = target; }
+                if (!first && t >= armDelay[i]) {
+                    armF[i] = approach(armF[i], target, 6.0F * pace);
+                    spF[i] = approachAngle(spF[i], spT, 6.0F * pace);
+                }
                 err = Math.max(err, Math.abs(armF[i] - target) * 0.6F);
-                o.arm[i] = armAboveFloor(armF[i], o.shoulderY[i]);              // an arm lying under the body rests on the floor, not in it
-                float spT = side * (5.0F + 4.0F * Mth.sin(0.2F * t + phase + i)) * (1.0F - d);
-                spF[i] = approach(spF[i], spT, 6.0F);
-                err = Math.max(err, Math.abs(spF[i] - spT) * 0.5F);
+                err = Math.max(err, Math.abs(angDiff(spF[i], spT)) * 0.5F);
+                // an arm lying under the body rests on the floor, not in it; the drawn arm gets there at a limited speed
+                armD[i] = first ? armF[i] : approach(armD[i], armAboveFloor(armF[i], o.shoulderY[i], armD[i]), 10.0F);
+                o.arm[i] = armD[i];
                 o.armSplay[i] = spF[i];
-                o.armRoll[i] = side * 3.0F * Mth.sin(0.27F * t + i * 1.7F) * (1.0F - d);
-                o.leg[i] = alL[i] + side * 1.8F * Mth.sin(0.21F * t + phase) * (1.0F - d);
+                // an arm that would go through the torso or a leg is turned out of the way, a few degrees per tick
+                float rollNat = side * 3.0F * Mth.sin(0.27F * t + i * 1.7F) * (1.0F - d) * ramp;
+                if (!first) rollF[i] = approach(rollF[i], freeRoll(o, i, rollNat), 4.0F);
+                o.armRoll[i] = rollF[i];
+                o.leg[i] = alL[i] + side * 1.8F * Mth.sin(0.21F * t + phase) * (1.0F - d) * ramp;
                 float lsT = side * (7.0F + 4.0F * Mth.sin(0.15F * t + phase)) * (1.0F - c01((s - 0.45F) / 0.4F));
-                lsF[i] = approach(lsF[i], lsT, 5.0F);
+                for (int it = 0; it < 20 && side * footX(o, i, lsT) < 0.02F; it++) {      // the legs must not cross: the target is kept apart
+                    lsT += side * footX(o, i, lsT + 3.0F) >= side * footX(o, i, lsT - 3.0F) ? 3.0F : -3.0F;
+                }
+                if (!first) lsF[i] = approach(lsF[i], lsT, 4.0F);
                 o.legSplay[i] = lsF[i];
-                if (i == 0) handZ = o.shoulderZ[0] - ARM * sinD(o.arm[0]);
+                if (i == 0) handZ = o.shoulderZ[0] - ARM * sinD(o.arm[0]) * cosD(o.armSplay[0]);
             }
 
-            clearLimbs(o);                                                      // arms never inside the torso or the legs, legs never crossed
-
-            // 6. head: follows the torso a few ticks late and hangs, never into the floor
+            // 6. head: follows the torso a few ticks late and hangs, never into the floor (it gets there at a limited speed)
             float lagged = hist[Math.max(0, t - 7)];
             float droop = (front ? -1.0F : 1.0F) * 26.0F * (1.0F - sm((s - 0.5F) / 0.35F));
             float headT = Mth.lerp(c01(d), RisePose.headClamp(lagged + droop, o.neckY), 0.0F);
-            if (t == 0 && !has) headF = headT;
-            headF = approach(headF, headT, 5.0F);
-            o.head = RisePose.headClamp(headF, o.neckY);
-            o.headYaw = 6.0F * Mth.sin(0.19F * t + phase) * (1.0F - d);
-            o.headRoll = 5.0F * Mth.sin(0.23F * t + phase * 0.7F) * (1.0F - d);
+            if (t == 0 && !has) { headF = headT; headD = headT; }
+            if (!first && t >= headDelay) headF = approach(headF, headT, 5.0F);
+            headD = first ? headF : approach(headD, RisePose.headClamp(headF, o.neckY), 8.0F);
+            o.head = headD;
+            o.headYaw = 6.0F * Mth.sin(0.19F * t + phase) * (1.0F - d) * ramp;
+            o.headRoll = 5.0F * Mth.sin(0.23F * t + phase * 0.7F) * (1.0F - d) * ramp;
             o.roll = phi;
             frames.add(o);
 
             // 7. balance: is the centre of mass over the support (the feet, and the hands while they are on the floor)?
             float zc = 0.4F * (hz + 0.375F * sinD(thF)) + 0.3F * (hz - 0.375F * sinD(alF))
-                    + 0.1F * (o.neckZ + 0.25F * sinD(o.head)) + 0.2F * (szAvg - 0.375F * sinD(o.arm[0]));
+                    + 0.1F * (o.neckZ + 0.25F * sinD(o.head)) + 0.2F * (szAvg - 0.375F * sinD(o.arm[0]) * cosD(o.armSplay[0]));
             if (hy < 0.28F) {
                 margin = 1.0F;                                                  // lying on the floor: fully supported
             } else {
@@ -266,14 +307,13 @@ public final class ProcPose {
             }
 
             // 8. effort: progress advances unless it is rolling / stunned, slows when unbalanced, and drops back when it slips
-            float gate = Mth.clamp(0.35F + 0.65F * c01(margin / 0.12F), 0.35F, 1.0F);
+            float gate = Mth.clamp(0.6F + 0.4F * c01(margin / 0.12F), 0.6F, 1.0F);
             boolean settling = err > 14.0F && t < delay + 100;                   // first it sorts its limbs out, then it starts to get up
-            float rate = (!rolling && !settling && t >= delay) ? tempo * 0.0072F * gate : 0.0F;
+            float rate = (!rolling && !settling && t >= delay) ? tempo * 0.0108F * gate : 0.0F;
             for (int k = 0; k < nSlip; k++) {
                 if (!slipDone[k] && s >= slipAt[k]) { slipDone[k] = true; slip = 16.0F; }
             }
             if (slip > 0.0F) { s -= 0.0055F; slip -= 1.0F; rate *= 0.3F; }
-            if (margin < -0.30F) s -= 0.004F;                                   // toppling: it slides back
             s = c01(s + rate);
 
             if (s >= 1.0F && Math.abs(thF) < 0.3F && Math.abs(alF) < 0.3F && Math.abs(phi) < 0.1F) {
@@ -285,7 +325,7 @@ public final class ProcPose {
 
     // ------------------------------------------------------------------------------------------ the body does not go into itself
     /** Is a point of arm i inside the torso or one of the legs? (the boxes of the body: torso 0.5 x 0.25, legs 0.25 x 0.25, arm 0.25 thick) */
-    private static boolean armInBody(RisePose.Out o, int i, float roll) {
+    public static boolean armInBody(RisePose.Out o, int i, float roll) {
         float side = i == 0 ? 1.0F : -1.0F;
         float x0 = side * 0.375F;                       // the middle of the arm
         float be = rad(o.arm[i]), r = rad(roll), sp = rad(o.armSplay[i]);
@@ -311,33 +351,23 @@ public final class ProcPose {
         return lx - LEG * Mth.sin(be) * Mth.sin(sp);
     }
 
-    /** An arm that lies in the body is turned out of it a few degrees at a time; legs are kept from crossing each other. */
-    private static void clearLimbs(RisePose.Out o) {
-        for (int i = 0; i < 2; i++) {
-            for (int it = 0; it < 14 && armInBody(o, i, o.armRoll[i]); it++) {
-                boolean plus = !armInBody(o, i, o.armRoll[i] + 4.0F);
-                boolean minus = !armInBody(o, i, o.armRoll[i] - 4.0F);
-                if (plus && !minus) o.armRoll[i] += 4.0F;
-                else if (minus && !plus) o.armRoll[i] -= 4.0F;
-                else o.armRoll[i] += (i == 0 ? 4.0F : -4.0F);   // both or neither help: out to its own side
-            }
-        }
-        for (int k = 0; k < 2; k++) {
-            float sgn = k == 0 ? 1.0F : -1.0F;              // the right leg's foot stays on the right (x > 0.02), the left one on the left
-            for (int it = 0; it < 20 && sgn * footX(o, k, o.legSplay[k]) < 0.02F; it++) {
-                float up = sgn * footX(o, k, o.legSplay[k] + 3.0F), dn = sgn * footX(o, k, o.legSplay[k] - 3.0F);
-                o.legSplay[k] += up >= dn ? 3.0F : -3.0F;
-            }
-        }
+    /** An arm that points down into the floor is lifted until it rests on the floor beside the body (swing 0..180, so it never flips sides). */
+    private static float armAboveFloor(float beta, float sy, float prev) {
+        float b = Math.max(0.0F, beta);
+        while (b < 90.0F && sy - ARM * cosD(b) - 0.125F * sinD(b) < 0.0F) b += 1.0F;
+        return b;
     }
 
-    /** An arm that points down into the floor is lifted until its tip is on the floor beside the body. */
-    private static float armAboveFloor(float beta, float sy) {
-        if (sy - ARM * cosD(beta) - 0.125F * Math.abs(sinD(beta)) >= 0.01F) return beta;
-        float lim = (sy - 0.02F) / ARM;
-        if (lim >= 1.0F) return beta;
-        float bmin = (float) Math.toDegrees(Math.acos(Math.max(-1.0F, lim)));
-        return beta >= 0.0F ? Math.max(beta, bmin) : Math.min(beta, -bmin);
+    /** The roll an arm needs so that it is not inside the torso or a legs: its natural roll when that is clear, else the nearest clear one. */
+    private static float freeRoll(RisePose.Out o, int i, float nat) {
+        if (!armInBody(o, i, nat)) return nat;
+        float outward = i == 0 ? 1.0F : -1.0F;
+        for (int k = 1; k <= 20; k++) {
+            float out = nat + outward * 4.0F * k, in = nat - outward * 4.0F * k;
+            if (!armInBody(o, i, out)) return out;
+            if (!armInBody(o, i, in)) return in;
+        }
+        return nat;
     }
 
     private static float c01Signed(float u) { return Mth.clamp(u, -1.0F, 1.0F); }

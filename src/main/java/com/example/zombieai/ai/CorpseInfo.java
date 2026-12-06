@@ -242,10 +242,12 @@ public final class CorpseInfo {
     }
 
     /** {swing, splay} of a limb in the rig: it hangs from its joint and points the way v (in rig axes: x right, y up, z back) says. */
-    private static float[] swing(org.joml.Vector3f v) {
+    private static float[] swing(org.joml.Vector3f v) { return swing(v, true); }
+
+    private static float[] swing(org.joml.Vector3f v, boolean flip) {
         float beta = (float) Math.toDegrees(Math.acos(Math.max(-1.0, Math.min(1.0, -v.y))));
         float splay = Math.hypot(v.x, v.z) < 0.05 ? 0.0F : (float) Math.toDegrees(Math.atan2(-v.x, -v.z));
-        if (Math.abs(splay) > 90.0F) {   // the same direction: swung the other way, turned half a circle
+        if (flip && Math.abs(splay) > 90.0F) {   // the same direction: swung the other way, turned half a circle
             beta = -beta;
             splay -= Math.signum(splay) * 180.0F;
         }
@@ -287,7 +289,7 @@ public final class CorpseInfo {
             java.util.function.Function<org.joml.Vector3f, org.joml.Vector3f> toRig = v ->
                     new org.joml.Vector3f((float) (v.x * rx + v.z * rz), v.y, (float) (v.x * bx + v.z * bz));
             org.joml.Vector3f lgR = toRig.apply(lg), hdR = toRig.apply(partDir(act, ref, "HEAD", up));
-            float[] aR = swing(toRig.apply(partDir(act, ref, "RIGHT_ARM", dn))), aL = swing(toRig.apply(partDir(act, ref, "LEFT_ARM", dn)));
+            float[] aR = swing(toRig.apply(partDir(act, ref, "RIGHT_ARM", dn)), false), aL = swing(toRig.apply(partDir(act, ref, "LEFT_ARM", dn)), false);   // arms: swing 0..180, any splay
             float[] lR = swing(toRig.apply(partDir(act, ref, "RIGHT_LEG", dn))), lL = swing(toRig.apply(partDir(act, ref, "LEFT_LEG", dn)));
             float[] l = {
                     (float) Math.toDegrees(Math.atan2(lgR.z, lgR.y)), (float) Math.toDegrees(Math.atan2(hdR.z, hdR.y)),
