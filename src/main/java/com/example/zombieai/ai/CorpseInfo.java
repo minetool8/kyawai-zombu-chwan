@@ -293,16 +293,25 @@ public final class CorpseInfo {
             ZombieAIMod.LOGGER.info("[undread] synced ragdoll pose: mask {} data ints {} first part {}", Integer.toBinaryString(mask), d.length,
                     d.length >= 7 ? java.util.Arrays.toString(java.util.Arrays.copyOf(d, 7)) : "-");
         }
+        // PixelGore (CorpseRagdoll.encodePose): one slot of 7 ints per body part, at ordinal * 7, whether the part is set or not:
+        // position relative to the ragdoll centre * 4096 (x, y, z), then the rotation * 32767 (x, y, z, w). The centre is the corpse's position.
+        int count = 0;
+        for (String n : names) if (n != null) count++;
+        boolean indexed = d.length >= count * 7;
+        Vec3 centre = corpse.position();
         int k = 0;
         for (int i = 0; i < 16; i++) {
-            if ((mask & (1 << i)) == 0 || k + 7 > d.length) continue;
-            if (i < names.length && names[i] != null) {
-                Quaternionf q = new Quaternionf(d[k + 3] / 32767.0F, d[k + 4] / 32767.0F, d[k + 5] / 32767.0F, d[k + 6] / 32767.0F);
-                if (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 1.0E-4F) sn.rot.put(names[i], q.normalize());
-            }
+            if ((mask & (1 << i)) == 0) continue;
+            int off = indexed ? i * 7 : k;
             k += 7;
+            if (off + 7 > d.length || i >= names.length || names[i] == null) continue;
+            Quaternionf q = new Quaternionf(d[off + 3] / 32767.0F, d[off + 4] / 32767.0F, d[off + 5] / 32767.0F, d[off + 6] / 32767.0F);
+            if (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 1.0E-4F) {
+                sn.rot.put(names[i], q.normalize());
+                sn.pos.put(names[i], centre.add(d[off] / 4096.0, d[off + 1] / 4096.0, d[off + 2] / 4096.0));
+            }
         }
-        if (!sn.rot.isEmpty()) sn.source = "synced pose (rotations only)";
+        if (!sn.rot.isEmpty()) sn.source = "synced pose";
         return sn;
     }
 
@@ -338,7 +347,7 @@ public final class CorpseInfo {
     public static Lying measure(Entity corpse, Object body, double groundY, float restYaw) {
         try {
             if (body != null && init() && initLying()) {
-                Quaternionf yq = (Quaternionf) yawRot.invoke(null, restYaw);
+                Quaternionf yq = (Quaternionf) yawRot.invoke(null, 180.0F - restYaw);   // how CorpseEntity itself builds an upright body
                 Object standing = ctor.newInstance(body, new Vec3(corpse.getX(), groundY + 0.98, corpse.getZ()), yq, Vec3.ZERO, 0.0, false);
                 Object stMap = transforms.invoke(standing);
                 Map<String, Object> ref = byName(stMap);

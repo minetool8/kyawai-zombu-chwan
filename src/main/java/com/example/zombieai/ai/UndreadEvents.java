@@ -427,6 +427,10 @@ public final class UndreadEvents {
             double gy = groundY(level, corpse);
             yaw = CorpseInfo.restYaw(corpse, corpse.getYRot());
             CorpseInfo.Lying lay = fallback ? null : CorpseInfo.measure(corpse, BodyHeal.corpseBody(corpse), gy, yaw);
+            debug(level, x, y, z, "GET-UP START: pose read = " + (lay == null ? "NO (measure failed)" : lay.limbs == null ? "NO limbs (tidy start!)" : "yes, limbs "
+                    + java.util.Arrays.toString(java.util.Arrays.stream(new float[][]{lay.limbs}).findFirst().get()))
+                    + ", hips " + (lay == null || lay.hip == null ? "unknown (corpse position used)" : "known")
+                    + ", face " + (lay != null && lay.down ? "down" : "up") + ", roll " + (lay == null ? "?" : String.valueOf(Math.round(lay.roll))), true);
             if (lay != null && lay.hip != null) {
                 startHip = lay.hip;                                          // the zombie is put where the ragdoll's hips are
                 gy = groundYAt(level, lay.hip.x, lay.hip.y, lay.hip.z);      // and on the floor under them
