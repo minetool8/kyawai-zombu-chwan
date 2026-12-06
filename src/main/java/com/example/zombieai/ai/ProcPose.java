@@ -198,9 +198,21 @@ public final class ProcPose {
         float[] armD = {armF[0], armF[1]}, rollF = {0.0F, 0.0F};
         float headD = headF;
         // The limbs do not all start to move at once: each one begins after a moment of its own, and moves at an uneven pace.
-        final int[] armDelay = {rng.nextInt(15), rng.nextInt(15)};
-        final int[] legDelay = {rng.nextInt(9), rng.nextInt(9)};
-        final int headDelay = rng.nextInt(10);
+        // One limb at a time: first one arm feels for the floor, then the weight shifts, the other arm follows much later, then the
+        // legs one after the other, the head last. Which arm / leg leads is different for every zombie (a trapped arm is freed later).
+        final int lead = rng.nextInt(2), legLead = rng.nextInt(2);
+        final int[] armDelay = new int[2], legDelay = new int[2];
+        armDelay[lead] = 2 + rng.nextInt(8);
+        armDelay[1 - lead] = armDelay[lead] + 24 + rng.nextInt(22);
+        legDelay[legLead] = armDelay[1 - lead] + 12 + rng.nextInt(14);
+        legDelay[1 - legLead] = legDelay[legLead] + 14 + rng.nextInt(16);
+        final int headDelay = armDelay[lead] + 6 + rng.nextInt(10);
+        // the second leg / arm also follows the plan a while later than the first (the weight is on the first one)
+        final int[] legLag = new int[2], armLag = new int[2];
+        legLag[1 - legLead] = 12 + rng.nextInt(14);
+        armLag[1 - lead] = 8 + rng.nextInt(10);
+        final float[] alpH = new float[MAX_STEPS + 16];
+        final float[][] tgtH = new float[2][MAX_STEPS + 16];
         // How heavy this body is (every spring is slower for a heavy one), its own wobble, how hard it has to rest, how far it can reach.
         final float heavy = 0.85F + rng.nextFloat() * 0.30F;
         final Noise nz = new Noise(rng);
@@ -267,13 +279,15 @@ public final class ProcPose {
             // 3. legs: each is brought to where it can push at its own pace and with its own mass, the feet are planted at zf,
             //    the hips follow from them
             err = 0.0F;
+            alpH[t] = alP;
             for (int i = 0; i < 2; i++) {
+                float alPi = alpH[Math.max(0, t - legLag[i])];
                 float pace = 0.7F + 0.3F * Mth.sin(0.4F * t + i * 1.9F + phase);
                 if (!first && t >= legDelay[i]) {
                     float jit = 2.0F * nz.at(12 + i, t) * ramp * (1.0F - d);
-                    alL[i] = legS[i].step(alP + jit, 0.15F * pace / heavy, 1.0F, 3.8F * pace * 1.25F);
+                    alL[i] = legS[i].step(alPi + jit, 0.15F * pace / heavy, 1.0F, 3.8F * pace * 1.25F);
                 }
-                err = Math.max(err, Math.abs(alL[i] - alP));
+                err = Math.max(err, Math.abs(alL[i] - alPi));
             }
             alF = (alL[0] + alL[1]) * 0.5F;
             float hy0 = LEG * cosD(alL[0]) + 0.125F * Math.abs(sinD(alL[0]));
@@ -328,7 +342,8 @@ public final class ProcPose {
                 float planted = mag;                                          // the swing is always 0..180; behind the shoulders = turned half a circle
                 float free = 80.0F + 7.0F * sway * Mth.sin(0.33F * t + i * 2.1F + phase) * (1.0F - d) * ramp
                         + 4.0F * nz.at(6 + i, t) * ramp * (1.0F - d);
-                float target = Mth.lerp(w, free, planted);
+                tgtH[i][t] = Mth.lerp(w, free, planted);
+                float target = tgtH[i][Math.max(0, t - armLag[i])];
                 float off = (5.0F + 4.0F * Mth.sin(0.2F * t + phase + i)) * (1.0F - d);   // a few degrees OUT from the body, never in
                 float spFree = -side * off;                                  // an arm that points forward turns outward with a negative splay for the right one
                 float spT = lerpAngle(w, spFree, handsBehind ? 180.0F + side * off : spFree);   // pointing backward the sign is the other way round
@@ -337,9 +352,9 @@ public final class ProcPose {
                     armD[i] = armAboveFloor(target, o.shoulderY[i], target); armDS[i].x = armD[i];
                 }
                 if (!first && t >= armDelay[i]) {
-                    float om = 0.19F * pace / heavy;
+                    float om = 0.13F * pace / heavy;
                     float zeta = 0.55F + 0.45F * w;                           // a free arm is loose and swings on a little, a planted one does not bounce
-                    armF[i] = armS[i].step(target, om, zeta, 6.0F * pace * 1.3F);
+                    armF[i] = armS[i].step(target, om, zeta, 4.0F * pace * 1.3F);
                     spF[i] = spS[i].stepAngle(spT, om * 0.9F, 1.0F, 6.0F * pace * 1.3F);
                 }
                 err = Math.max(err, Math.abs(armF[i] - target) * 0.6F);
@@ -368,7 +383,7 @@ public final class ProcPose {
             if (first) {
                 // an arm that lies trapped under the body is freed later, and after the other one
                 for (int i = 0; i < 2; i++) {
-                    if (armInBody(o, i, 0.0F)) armDelay[i] += 6 + rng.nextInt(10);
+                    if (armInBody(o, i, 0.0F)) armDelay[i] += 10 + rng.nextInt(14);   // trapped under the body: it can only be freed once the weight has shifted
                 }
             }
 
@@ -410,7 +425,7 @@ public final class ProcPose {
 
             // 8. effort: progress advances unless it is rolling / stunned, slows when unbalanced, strains and rests, and drops back when it slips
             float gate = Mth.clamp(0.6F + 0.4F * c01(margin / 0.12F), 0.6F, 1.0F);
-            boolean settling = err > 14.0F && t < delay + 100;                   // first it sorts its limbs out, then it starts to get up
+            boolean settling = err > 14.0F && t < delay + 260;                   // first it sorts its limbs out, then it starts to get up
             float effort = 1.0F + 0.28F * nz.at(2, t);                           // it does not push at a constant rate
             float strain = c01((load - 0.5F) * 2.0F) * 0.25F;                    // the loaded arms are tiring
             float rate = (!rolling && !settling && t >= delay) ? tempo * 0.0108F * gate * effort * (1.0F - strain) : 0.0F;

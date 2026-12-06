@@ -361,7 +361,7 @@ public final class CorpseInfo {
         out.down = base[0] > 0.5F;
         out.roll = base[1];
         out.yaw = restYaw;
-        ZombieAIMod.LOGGER.warn("[undread] ragdoll pose not available: the get-up starts from a tidy pose (face {}, roll {})", out.down ? "down" : "up", Math.round(out.roll));
+        ZombieAIMod.LOGGER.error("[undread] RAGDOLL POSE NOT AVAILABLE: the get-up starts from a TIDY pose, not the death pose (face {}, roll {})", out.down ? "down" : "up", Math.round(out.roll));
         return out;
     }
 
