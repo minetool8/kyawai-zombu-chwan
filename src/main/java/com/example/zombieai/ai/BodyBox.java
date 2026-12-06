@@ -33,8 +33,8 @@ public final class BodyBox {
     }
 
     /** With what makes a procedural get-up different for each zombie (side roll, seed, where the limbs were), so the box is the body as drawn. */
-    public static void apply(Mob mob, int variant, float t, float moved, float roll, int seed, float[] limbs) {
-        Body b = of(mob, variant, t, moved, roll, seed, limbs);
+    public static void apply(Mob mob, int variant, float t, float moved, float startRoll, int seed, float[] limbs) {
+        Body b = of(mob, variant, t, moved, startRoll, seed, limbs);
         mob.setBoundingBox(b.box);
         CURRENT.put(mob, b);
     }
@@ -129,8 +129,8 @@ public final class BodyBox {
         return of(mob, variant, t, moved, 0.0F, 0, null);
     }
 
-    public static Body of(Mob mob, int variant, float t, float moved, float roll, int seed, float[] limbs) {
-        RisePose.Out o = RisePose.pose(variant, t, roll, seed, limbs);
+    public static Body of(Mob mob, int variant, float t, float moved, float startRoll, int seed, float[] limbs) {
+        RisePose.Out o = RisePose.pose(variant, t, startRoll, seed, limbs);
         float dz = RiseMath.isFall(variant) ? 0.0F : moved;
         float sg = scaleOf(mob);
         double rad = Math.toRadians(mob.yBodyRot);
